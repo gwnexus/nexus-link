@@ -428,6 +428,22 @@ nexus-link config get node.node_id                        # read a single value
 nexus-link config path                                    # show config file path
 ```
 
+### Credentials and environment files
+
+nexus-link reads its runtime credentials from the node config, not from env
+files. The repository has no app-layer `.env.<env>` file.
+
+| Credential / key | Layer | Where it lives |
+|---|---|---|
+| `node.token` (`nxs_node_*`), `compose.cmd_token` (`nxs_cmd_*`), `api.database_url` (listener DSN), `agent.models_api_key` | runtime (on the node) | `config.toml` of the profile, written by `register` / `config set`; never in the repository |
+| `NEXUS_LINK_CONFIG`, `NEXUS_LINK_UNIT_DIR`, `STATE_DIRECTORY` | runtime (non-secret) | process environment / systemd unit |
+| `NEXUS_LINK_TEST_PG_URL`, `NEXUS_LINK_TEST_COMPOSE_DIR` | test | shell environment for `cargo test -- --ignored`; CI sets a throwaway local URL in `.github/workflows/integration.yml` |
+| `NEXUS_PROJECT_TOKEN`, Nexus/MCP tokens | nexus | `.env.nexus.local` (git-ignored, mode 600, managed by `nexus pull`) |
+| `HEADROOM_*` | plugin | `.nexus/plugin.env` (written by `nexus pull`; do not edit) |
+
+The hub keeps the listener DSN per environment (staging, QA, production) on its
+side; operators copy it into `api.database_url` on each node.
+
 ### Heartbeat and model inventory (v0.21.0+)
 
 `nexus-link-agent` sends an `online` heartbeat every `agent.heartbeat_sec`
