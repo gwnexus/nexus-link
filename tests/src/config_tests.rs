@@ -1,6 +1,7 @@
 use nexus_link_core::config::{
-    AgentConfig, ApiConfig, ApiTokens, ComposeConfig, Config, NodeConfig, RegisteredSigningKeys,
-    ServiceConfig, TokenEntry, registered_signing_keys,
+    AgentConfig, ApiConfig, ApiTokens, ComposeConfig, Config, FRESH_INSTALL_REQUIRE_SIGNATURES,
+    NodeConfig, RegisteredSigningKeys, ServiceConfig, TokenEntry, registered_require_signatures,
+    registered_signing_keys,
 };
 use tempfile::TempDir;
 
@@ -462,4 +463,33 @@ fn test_signing_public_keys_roundtrip_and_omitted_when_unset() {
     let text = toml::to_string(&set).unwrap();
     let back: ComposeConfig = toml::from_str(&text).unwrap();
     assert_eq!(back.signing_public_keys, Some(vec!["A".into(), "B".into()]));
+}
+
+#[test]
+fn test_require_signatures_false_when_key_or_section_missing() {
+    // Upgrades must not switch existing nodes to enforcement.
+    let old: ComposeConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert!(!old.require_signatures);
+    assert!(!ComposeConfig::default().require_signatures);
+    let on: ComposeConfig =
+        serde_json::from_value(serde_json::json!({ "require_signatures": true })).unwrap();
+    assert!(on.require_signatures);
+}
+
+#[test]
+fn test_register_enforces_signatures_on_fresh_profile_only() {
+    assert_eq!(
+        registered_require_signatures(None),
+        FRESH_INSTALL_REQUIRE_SIGNATURES
+    );
+    assert!(registered_require_signatures(None));
+
+    // An existing profile keeps its value, including an implicit false.
+    let off = ComposeConfig::default();
+    assert!(!registered_require_signatures(Some(&off)));
+    let on = ComposeConfig {
+        require_signatures: true,
+        ..ComposeConfig::default()
+    };
+    assert!(registered_require_signatures(Some(&on)));
 }

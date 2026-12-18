@@ -297,7 +297,7 @@ pub fn dirs_home() -> PathBuf {
 /// extra_extensions   = [".env", ".conf", ".toml"]
 /// signing_public_key = "..."
 /// # signing_public_keys = ["<new>", "<old>"]  # rotation, wins over the above
-/// require_signatures = false
+/// require_signatures = true   # written by `register` for a fresh profile
 /// writable           = true
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -465,7 +465,10 @@ pub struct ComposeConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_public_keys: Option<Vec<String>>,
 
-    /// Enforce Ed25519 signatures on write operations (default: false).
+    /// Enforce Ed25519 signatures on write operations. A config without the
+    /// key (or without a `[compose]` section) keeps `false`, so upgrades do
+    /// not change existing nodes. `register` writes `true` for a fresh
+    /// profile (ADR-0007, see `registered_require_signatures`).
     #[serde(default)]
     pub require_signatures: bool,
 
@@ -526,6 +529,17 @@ pub fn registered_signing_keys(
         Some(h) if !configured.contains(&h.trim()) => keep(true),
         _ => keep(false),
     }
+}
+
+/// `require_signatures` that `register` writes for a profile that has no
+/// config yet (ADR-0007: enforced by default for fresh installs).
+pub const FRESH_INSTALL_REQUIRE_SIGNATURES: bool = true;
+
+/// Decide `require_signatures` when a profile is (re-)registered (ADR-0007).
+/// A fresh profile gets `FRESH_INSTALL_REQUIRE_SIGNATURES`; an existing
+/// profile keeps its value (a config without the key counts as `false`).
+pub fn registered_require_signatures(existing: Option<&ComposeConfig>) -> bool {
+    existing.map_or(FRESH_INSTALL_REQUIRE_SIGNATURES, |c| c.require_signatures)
 }
 
 /// Error for a compose write on a node with `compose.writable = false`.

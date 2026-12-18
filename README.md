@@ -25,6 +25,7 @@ built against (ADR-0006):
 | 0.21.x | >= 0.21.0 | Heartbeat with served-model inventory (`models`) |
 | 0.21.2+ | >= 0.21.0 | Signed queue commands verified when the hub sends them; enforcement (`require_signatures = true`) needs a hub that signs queued commands |
 | 0.21.6+ | >= 0.21.0 | Per-profile signing keys and two-key rotation (ADR-0008); heartbeat `signing_key_fingerprints` |
+| 0.21.7+ | >= 0.21.0 | `register` enables `require_signatures` for a fresh profile; the hub must sign queued commands (0.21.0+) |
 | 0.7.0 to 0.11.0 | any (pre-alignment) | Independent numbering before ADR-0006 |
 
 ## Install
@@ -196,10 +197,18 @@ delivered in the `RegisterResponse` at registration time and stored as
 [Signing keys per profile](#signing-keys-per-profile-v0216) for precedence and
 key rotation.
 
-Signature enforcement is **opt-in** (default: off for backward compatibility):
+Signature enforcement (`compose.require_signatures`):
+
+- **Fresh profile (v0.21.7+):** `register` writes `require_signatures = true`.
+  If the hub sends no signing key and none is configured, `register` prints a
+  warning: the node would report `key_missing` and reject every command.
+- **Existing profile:** upgrades and re-registration keep the configured
+  value. A config without the key (or without a `[compose]` section) means
+  `false`.
+- Switch it by hand with:
 
 ```bash
-nexus-link config set compose.require_signatures true
+nexus-link config set compose.require_signatures true    # or false
 ```
 
 Read-only routes (GET) never require a signature.
@@ -411,7 +420,7 @@ extra_extensions   = [".env", ".conf", ".toml"]
 cmd_token          = "nxs_cmd_..."    # compose management credential
 signing_public_key = "<base64url>"    # Ed25519 verifying key (written at registration)
 # signing_public_keys = ["<new>", "<old>"]  # rotation: both accepted, wins over the above
-require_signatures = false            # set to true to enforce signed writes
+require_signatures = true             # enforce signed writes (fresh register: true)
 writable           = true             # false: compose read-only (no put_file/activate)
 ```
 

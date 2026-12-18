@@ -1,8 +1,10 @@
 use nexus_link_core::config::{
     AgentConfig, ApiConfig, ApiTokens, ComposeConfig, Config, NodeConfig, SYSTEM_CONFIG_DIR,
-    ServiceConfig, TokenEntry, registered_signing_keys, system_config_path,
+    ServiceConfig, TokenEntry, registered_require_signatures, registered_signing_keys,
+    signing_key_dirs, system_config_path,
 };
 use nexus_link_core::preflight::{self, PreflightVerdict};
+use nexus_link_core::signing::load_verifying_keys;
 use nexus_link_core::types::RegisterRequest;
 use tracing::info;
 
@@ -132,6 +134,9 @@ pub async fn execute(
         register_resp.signing_public_key.as_deref(),
         replace_signing_key,
     );
+    // Enforced by default for a fresh profile; an existing profile keeps
+    // its value (ADR-0007).
+    let require_signatures = registered_require_signatures(existing.as_ref().map(|c| &c.compose));
 
     let telemetry_entry = TokenEntry {
         token: register_resp.token.clone(),
@@ -164,6 +169,7 @@ pub async fn execute(
             cmd_token: resolved_cmd_token,
             signing_public_key: signing.signing_public_key.clone(),
             signing_public_keys: signing.signing_public_keys.clone(),
+            require_signatures,
             ..ComposeConfig::default()
         },
     };
@@ -185,6 +191,19 @@ pub async fn execute(
         || config.compose.signing_public_keys.is_some()
     {
         println!("  Signing key: stored in {}", save_path.display());
+    }
+
+    if config.compose.require_signatures
+        && load_verifying_keys(&config.compose, &signing_key_dirs())
+            .keys()
+            .is_empty()
+    {
+        println!(
+            "  Warning: compose.require_signatures = true but the hub sent no command \
+             signing key and none is configured; every compose command will be rejected."
+        );
+        println!("  Set the hub's public key before starting the service:");
+        println!("    nexus-link config set compose.signing_public_key <key>");
     }
 
     println!("Node registered successfully!");
