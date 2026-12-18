@@ -1,7 +1,7 @@
 use nexus_link_core::config::{
-    AgentConfig, ApiConfig, ApiTokens, ComposeConfig, Config, NodeConfig, SYSTEM_CONFIG_DIR,
-    ServiceConfig, TokenEntry, registered_require_signatures, registered_signing_keys,
-    signing_key_dirs, system_config_path,
+    ApiConfig, ApiTokens, ComposeConfig, Config, NodeConfig, SYSTEM_CONFIG_DIR, TokenEntry,
+    registered_require_signatures, registered_signing_keys, registration_base, signing_key_dirs,
+    system_config_path,
 };
 use nexus_link_core::preflight::{self, PreflightVerdict};
 use nexus_link_core::signing::load_verifying_keys;
@@ -137,6 +137,9 @@ pub async fn execute(
     // Enforced by default for a fresh profile; an existing profile keeps
     // its value (ADR-0007).
     let require_signatures = registered_require_signatures(existing.as_ref().map(|c| &c.compose));
+    // Local settings ([agent], [service], compose dir/extensions/writable)
+    // survive a re-registration; a fresh profile gets the defaults.
+    let base = registration_base(existing.as_ref());
 
     let telemetry_entry = TokenEntry {
         token: register_resp.token.clone(),
@@ -163,14 +166,14 @@ pub async fn execute(
             },
             push_interval_secs: None,
         },
-        agent: AgentConfig::default(), // push_sec=6, poll_sec=2
-        service: ServiceConfig::default(),
+        agent: base.agent,
+        service: base.service,
         compose: ComposeConfig {
             cmd_token: resolved_cmd_token,
             signing_public_key: signing.signing_public_key.clone(),
             signing_public_keys: signing.signing_public_keys.clone(),
             require_signatures,
-            ..ComposeConfig::default()
+            ..base.compose
         },
     };
 
@@ -191,6 +194,13 @@ pub async fn execute(
         || config.compose.signing_public_keys.is_some()
     {
         println!("  Signing key: stored in {}", save_path.display());
+    }
+
+    if !base.kept_non_default.is_empty() {
+        println!(
+            "  Kept from the existing config: {}",
+            base.kept_non_default.join(", ")
+        );
     }
 
     if config.compose.require_signatures

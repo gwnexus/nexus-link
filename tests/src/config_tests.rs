@@ -1,7 +1,7 @@
 use nexus_link_core::config::{
     AgentConfig, ApiConfig, ApiTokens, ComposeConfig, Config, FRESH_INSTALL_REQUIRE_SIGNATURES,
     NodeConfig, RegisteredSigningKeys, ServiceConfig, TokenEntry, registered_require_signatures,
-    registered_signing_keys,
+    registered_signing_keys, registration_base,
 };
 use tempfile::TempDir;
 
@@ -492,4 +492,91 @@ fn test_register_enforces_signatures_on_fresh_profile_only() {
         ..ComposeConfig::default()
     };
     assert!(registered_require_signatures(Some(&on)));
+}
+
+fn registered_config(agent: AgentConfig, service: ServiceConfig, compose: ComposeConfig) -> Config {
+    Config {
+        node: NodeConfig {
+            node_id: "node-1".to_string(),
+            name: "spark".to_string(),
+            token: "nxs_node_test".to_string(),
+            tags: vec![],
+        },
+        api: make_api_config("https://nexus.example"),
+        agent,
+        service,
+        compose,
+    }
+}
+
+#[test]
+fn test_registration_base_fresh_profile_uses_defaults() {
+    let base = registration_base(None);
+    assert_eq!(base.compose.dir, ComposeConfig::default().dir);
+    assert!(base.compose.writable);
+    assert_eq!(base.agent.push_sec, AgentConfig::default().push_sec);
+    assert_eq!(base.service.port, ServiceConfig::default().port);
+    assert!(base.kept_non_default.is_empty());
+}
+
+#[test]
+fn test_registration_base_keeps_local_settings_on_reregister() {
+    let existing = registered_config(
+        AgentConfig {
+            heartbeat_sec: 30,
+            models_url: Some("http://127.0.0.1:4000".to_string()),
+            ..AgentConfig::default()
+        },
+        ServiceConfig {
+            listen_addr: "0.0.0.0".to_string(),
+            port: 9443,
+        },
+        ComposeConfig {
+            dir: "/opt/staging-stack".into(),
+            extra_extensions: vec![".env".to_string()],
+            writable: false,
+            ..ComposeConfig::default()
+        },
+    );
+    let base = registration_base(Some(&existing));
+
+    assert_eq!(base.compose.dir.to_str(), Some("/opt/staging-stack"));
+    assert_eq!(base.compose.extra_extensions, vec![".env".to_string()]);
+    assert!(
+        !base.compose.writable,
+        "read-only profile must stay read-only"
+    );
+    assert_eq!(base.agent.heartbeat_sec, 30);
+    assert_eq!(
+        base.agent.models_url.as_deref(),
+        Some("http://127.0.0.1:4000")
+    );
+    assert_eq!(base.service.listen_addr, "0.0.0.0");
+    assert_eq!(base.service.port, 9443);
+    assert_eq!(
+        base.kept_non_default,
+        vec![
+            "agent.heartbeat_sec",
+            "agent.models_url",
+            "service.listen_addr",
+            "service.port",
+            "compose.dir",
+            "compose.extra_extensions",
+            "compose.writable",
+        ]
+    );
+}
+
+#[test]
+fn test_registration_base_reports_nothing_for_default_existing_config() {
+    let existing = registered_config(
+        AgentConfig::default(),
+        ServiceConfig::default(),
+        ComposeConfig::default(),
+    );
+    assert!(
+        registration_base(Some(&existing))
+            .kept_non_default
+            .is_empty()
+    );
 }

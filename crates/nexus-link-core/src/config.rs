@@ -542,6 +542,65 @@ pub fn registered_require_signatures(existing: Option<&ComposeConfig>) -> bool {
     existing.map_or(FRESH_INSTALL_REQUIRE_SIGNATURES, |c| c.require_signatures)
 }
 
+/// Sections a profile keeps when it is re-registered. `register` sets only
+/// what registration owns on top of them (node, api, compose tokens and
+/// signing keys, `require_signatures`).
+#[derive(Debug, Clone)]
+pub struct RegistrationBase {
+    pub agent: AgentConfig,
+    pub service: ServiceConfig,
+    pub compose: ComposeConfig,
+    /// Keys kept with a value that differs from the default, names only
+    /// (some values are credentials), for the operator's output.
+    pub kept_non_default: Vec<&'static str>,
+}
+
+/// Starting point for the `[agent]`, `[service]` and `[compose]` sections
+/// when a profile is (re-)registered: the existing config of the profile,
+/// or the defaults for a fresh profile. Re-registering must not reset local
+/// settings such as `compose.dir` or `compose.writable = false`.
+pub fn registration_base(existing: Option<&Config>) -> RegistrationBase {
+    let Some(existing) = existing else {
+        return RegistrationBase {
+            agent: AgentConfig::default(),
+            service: ServiceConfig::default(),
+            compose: ComposeConfig::default(),
+            kept_non_default: Vec::new(),
+        };
+    };
+    let (a, s, c) = (&existing.agent, &existing.service, &existing.compose);
+    let (da, ds, dc) = (
+        AgentConfig::default(),
+        ServiceConfig::default(),
+        ComposeConfig::default(),
+    );
+    let checks = [
+        ("agent.push_sec", a.push_sec != da.push_sec),
+        ("agent.poll_sec", a.poll_sec != da.poll_sec),
+        ("agent.heartbeat_sec", a.heartbeat_sec != da.heartbeat_sec),
+        ("agent.models_url", a.models_url.is_some()),
+        ("agent.models_api_key", a.models_api_key.is_some()),
+        ("service.listen_addr", s.listen_addr != ds.listen_addr),
+        ("service.port", s.port != ds.port),
+        ("compose.dir", c.dir != dc.dir),
+        (
+            "compose.extra_extensions",
+            c.extra_extensions != dc.extra_extensions,
+        ),
+        ("compose.writable", c.writable != dc.writable),
+    ];
+    RegistrationBase {
+        agent: a.clone(),
+        service: s.clone(),
+        compose: c.clone(),
+        kept_non_default: checks
+            .iter()
+            .filter(|(_, differs)| *differs)
+            .map(|(name, _)| *name)
+            .collect(),
+    }
+}
+
 /// Error for a compose write on a node with `compose.writable = false`.
 /// Reported to the hub as the command error.
 pub const COMPOSE_READ_ONLY_ERROR: &str =

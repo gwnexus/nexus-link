@@ -13,6 +13,17 @@ it is built against (ADR-0006): nexus-link `0.21.x` targets Nexus Hub `0.21.x`.
 this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
 0.11.0 used independent numbering.
 
+## [Unreleased]
+
+### Fixed
+
+- **`register` no longer resets local settings on re-registration.** The
+  `[agent]` and `[service]` sections and `compose.dir`,
+  `compose.extra_extensions` and `compose.writable` are kept from the
+  existing config of the profile; before, they were reset to the defaults,
+  so a read-only profile (`compose.writable = false`) became writable again.
+  `register` lists the kept keys that differ from the default (names only).
+
 ## [0.21.7] - 2026-12-18
 
 ### Changed

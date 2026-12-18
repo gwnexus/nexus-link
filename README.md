@@ -498,6 +498,9 @@ nexus-link agent restart                                       # apply
 nexus-link register --token <nxs_node_*> --cmd-token <nxs_cmd_*>
   Register this node. Runs preflight check. Writes both tokens and signing key
   to config. --force skips non-compatible device warning.
+  Re-registering an existing profile keeps its [agent] and [service]
+  sections, compose.dir, compose.extra_extensions and compose.writable, and
+  lists the kept non-default keys (v0.21.8+).
 
 nexus-link preflight
   Run device compatibility check only (no registration).
