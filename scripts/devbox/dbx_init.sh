@@ -74,11 +74,37 @@ check_npm_path() {
 }
 
 check_ai_tools() {
-  # Claude CLI
+  # Claude Code is required: Nexus sessions run in it. The native installer
+  # puts it in ~/.local/bin, which non-login shells often lack on PATH, so
+  # the known install locations are tried and put on PATH for this shell.
+  local claude_bin="" claude_added=0 claude_ver="" c
   if dbx_has claude; then
-    _record "claude-cli" ok "installed"
+    claude_bin="$(command -v claude)"
   else
-    _record "claude-cli" warn "not found"
+    for c in "${HOME}/.local/bin/claude" "${HOME}/.claude/local/claude"; do
+      if [[ -x "${c}" ]]; then
+        claude_bin="${c}"
+        claude_added=1
+        export PATH="${c%/claude}:${PATH}"
+        break
+      fi
+    done
+  fi
+  if [[ -z "${claude_bin}" ]]; then
+    _record "claude-cli" fail "Claude Code not found: curl -fsSL https://claude.ai/install.sh | bash"
+  else
+    if dbx_has timeout; then
+      claude_ver="$(timeout 10 "${claude_bin}" --version 2>/dev/null | head -1)" || claude_ver=""
+    else
+      claude_ver="$("${claude_bin}" --version 2>/dev/null | head -1)" || claude_ver=""
+    fi
+    if [[ -z "${claude_ver}" ]]; then
+      _record "claude-cli" fail "${claude_bin} does not run (claude --version failed)"
+    elif (( claude_added == 1 )); then
+      _record "claude-cli" warn "${claude_ver}: ${claude_bin%/claude} was not on PATH (added for this shell; add it to your shell profile)"
+    else
+      _record "claude-cli" ok "${claude_ver}"
+    fi
   fi
 
   # API keys
@@ -178,6 +204,30 @@ check_git_hooks() {
 }
 
 # -------------------------------------------------------------------
+# .vault/: local notes and screenshots (ADR-0158). Screenshots of signed-in
+# apps can show customer data, so the folder must stay out of git.
+# -------------------------------------------------------------------
+check_vault() {
+  local root="${DBX_REPO_ROOT:-}"
+  [[ -n "${root}" ]] || return 0
+  if [[ ! -d "${root}/.vault" ]]; then
+    _record "vault" warn ".vault/ missing (local notes and screenshots): mkdir .vault"
+    return 0
+  fi
+  # The folder itself: a rule for one file or subfolder must not pass.
+  if ! git -C "${root}" check-ignore -q .vault/ 2>/dev/null; then
+    _record "vault" fail ".vault/ is not git-ignored: add .vault/ to .gitignore"
+    return 0
+  fi
+  if [[ -n "$(git -C "${root}" ls-files -- .vault 2>/dev/null | head -n 1)" ]]; then
+    _record "vault" fail "files under .vault/ are tracked: git rm -r --cached .vault"
+    return 0
+  fi
+  _record "vault" ok "local, git-ignored"
+  return 0
+}
+
+# -------------------------------------------------------------------
 # Status output: one summary line by default, with only warnings and
 # failures listed; DBX_VERBOSE=1 prints the full matrix.
 # -------------------------------------------------------------------
@@ -210,8 +260,8 @@ print_matrix() {
     git node npm jq npm-path
     claude-cli anthropic-key openai-key gemini-key taskmaster
     gh ansible cursor docker
-    gitleaks git-hooks
-    nexus-env env.nexus.local plugin-env
+    gitleaks git-hooks vault
+    nexus-env env.nexus.local plugin-env browser-tool
   )
   local n_ok=0 n_warn=0 n_fail=0 key val code note
   # Rows from init/checks.d or an OS override follow, in recording order.
@@ -292,6 +342,47 @@ check_plugin_env() {
 }
 
 # -------------------------------------------------------------------
+# Browser tool (ADR-0158): only when nexus pull delivered the
+# nexus-screenshots skill for this user. Checks the one-time setup and the
+# saved sessions; never reads their content.
+# -------------------------------------------------------------------
+check_browser_tool() {
+  local skill="${DBX_REPO_ROOT}/.claude/skills/nexus-screenshots"
+  [[ -f "${skill}/config.json" ]] || return 0
+  local home="${HOME}/.cache/nexus/shots"
+  if [[ ! -d "${home}/node_modules/playwright" ]]; then
+    _record "browser-tool" warn "Playwright not set up: node .claude/skills/nexus-screenshots/setup.mjs"
+    return 0
+  fi
+  local slug
+  slug="$(sed -n 's/.*"project"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${skill}/config.json" | head -n 1)"
+  local dir="${home}/${slug:-workspace}"
+  local sessions=() f
+  if [[ -d "${dir}" ]]; then
+    while IFS= read -r f; do sessions+=("${f}"); done < <(find "${dir}" -maxdepth 1 -name '*.json' -type f 2>/dev/null)
+  fi
+  if (( ${#sessions[@]} == 0 )); then
+    _record "browser-tool" warn "no signed-in session: node .claude/skills/nexus-screenshots/login.mjs <url>"
+    return 0
+  fi
+  # GNU stat first: its -f means file system status, not a format.
+  local perm
+  for f in "${sessions[@]}"; do
+    perm="$(stat -c %a "${f}" 2>/dev/null || stat -f %Lp "${f}" 2>/dev/null || echo 600)"
+    if [[ "${perm}" != "600" ]]; then
+      _record "browser-tool" fail "session readable by others: chmod 600 ${f}"
+      return 0
+    fi
+  done
+  if [[ -n "$(find "${dir}" -maxdepth 1 -name '*.json' -type f -mtime +7 2>/dev/null | head -n 1)" ]]; then
+    _record "browser-tool" warn "a session is older than 7 days; renew it with login.mjs <url>"
+    return 0
+  fi
+  _record "browser-tool" ok "Playwright ready, ${#sessions[@]} signed-in session(s)"
+  return 0
+}
+
+# -------------------------------------------------------------------
 # .env.nexus.local: Nexus environment file check
 # -------------------------------------------------------------------
 check_nexus_env() {
@@ -314,8 +405,10 @@ check_core_tools
 check_ai_tools
 check_dev_tools
 check_git_hooks
+check_vault
 check_plugin_env
 check_nexus_env
+check_browser_tool
 dbx_load_os_override
 dbx_load_project_checks
 dbx_load_overlay
