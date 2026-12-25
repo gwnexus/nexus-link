@@ -507,7 +507,8 @@ nexus-link register --token <nxs_node_*> --cmd-token <nxs_cmd_*>
   the port of the endpoint reported to the hub. Default: the configured port,
   else 8443.
   With --profile <name>, the units and config of the default profile are not
-  touched (v0.21.8+).
+  touched (v0.21.8+), and existing binaries in /usr/local/bin are kept
+  (v0.21.9+).
 
 nexus-link preflight
   Run device compatibility check only (no registration).

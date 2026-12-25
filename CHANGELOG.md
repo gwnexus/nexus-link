@@ -13,6 +13,14 @@ it is built against (ADR-0006): nexus-link `0.21.x` targets Nexus Hub `0.21.x`.
 this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
 0.11.0 used independent numbering.
 
+## [Unreleased]
+
+### Fixed
+
+- `register` and `preflight --setup` for a named profile no longer replace
+  existing binaries in `/usr/local/bin`, which all profiles share. Missing ones
+  are still installed; if the existing ones differ, the setup report says so.
+
 ## [0.21.8] - 2026-12-25
 
 ### Fixed

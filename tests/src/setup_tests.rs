@@ -253,3 +253,57 @@ fn test_setup_secures_config_and_key_files_only() {
         assert!(!is_system_config_file_name(name), "{name}");
     }
 }
+
+/// Source and install dir with all three binaries of different versions.
+fn binary_dirs() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (source, target) = (tmp.path().join("new"), tmp.path().join("bin"));
+    for (dir, version) in [(&source, "new"), (&target, "old")] {
+        std::fs::create_dir(dir).unwrap();
+        for bin in ["nexus-link", "nexus-link-agent", "nexus-link-service"] {
+            std::fs::write(dir.join(bin), version).unwrap();
+        }
+    }
+    (tmp, source, target)
+}
+
+#[test]
+fn named_profile_keeps_existing_binaries_of_another_version() {
+    use nexus_link_core::setup::plan_binaries;
+    let (_tmp, source, target) = binary_dirs();
+    let all = vec!["nexus-link", "nexus-link-agent", "nexus-link-service"];
+
+    let named = plan_binaries(&source, &target, true);
+    assert!(named.install.is_empty());
+    assert_eq!(named.kept, all);
+
+    let default = plan_binaries(&source, &target, false);
+    assert_eq!(default.install, all);
+    assert!(default.kept.is_empty());
+}
+
+#[test]
+fn named_profile_installs_only_missing_binaries() {
+    use nexus_link_core::setup::plan_binaries;
+    let (_tmp, source, target) = binary_dirs();
+    std::fs::remove_file(target.join("nexus-link-agent")).unwrap();
+    std::fs::write(target.join("nexus-link"), "new").unwrap();
+
+    let plan = plan_binaries(&source, &target, true);
+    assert_eq!(plan.install, ["nexus-link-agent"]);
+    assert_eq!(plan.kept, ["nexus-link-service"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_profile_keeps_a_symlink_without_target() {
+    use nexus_link_core::setup::plan_binaries;
+    let (_tmp, source, target) = binary_dirs();
+    let link = target.join("nexus-link");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(target.join("gone"), &link).unwrap();
+
+    let plan = plan_binaries(&source, &target, true);
+    assert!(plan.install.is_empty());
+    assert!(plan.kept.contains(&"nexus-link"));
+}

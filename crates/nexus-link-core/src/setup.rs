@@ -33,9 +33,10 @@ pub enum StepStatus {
 /// Run the system setup. Returns a report of all steps.
 /// This function calls `sudo` internally for privileged operations.
 ///
-/// For a named profile only the parts shared by all profiles run. The legacy
-/// config and the units without a profile suffix belong to the default
-/// profile; the units of a named profile come from `nexus-link agent start`.
+/// For a named profile only the parts shared by all profiles run, and existing
+/// shared binaries are kept (`plan_binaries`). The legacy config and the units
+/// without a profile suffix belong to the default profile; the units of a
+/// named profile come from `nexus-link agent start`.
 pub fn run_setup() -> SetupReport {
     let mut steps = vec![
         create_system_user(),
@@ -45,11 +46,11 @@ pub fn run_setup() -> SetupReport {
     let profile = config::active_profile();
     if profile == config::DEFAULT_PROFILE {
         steps.push(migrate_legacy_config());
-        steps.push(install_binaries());
+        steps.push(install_binaries(false));
         steps.push(install_systemd_units());
         steps.push(enable_services());
     } else {
-        steps.push(install_binaries());
+        steps.push(install_binaries(true));
         steps.push(SetupStep {
             name: "Systemd units",
             status: StepStatus::Skipped,
@@ -371,7 +372,52 @@ const INSTALL_DIR: &str = "/usr/local/bin";
 /// Binary names shipped by nexus-link.
 const BINARIES: &[&str] = &["nexus-link", "nexus-link-agent", "nexus-link-service"];
 
-fn install_binaries() -> SetupStep {
+/// What `install_binaries` does with each shipped binary.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BinaryPlan {
+    /// Copied to the install dir.
+    pub install: Vec<&'static str>,
+    /// Already in the install dir with other content, and left as they are.
+    pub kept: Vec<&'static str>,
+}
+
+/// Decide which binaries to copy from `source_dir` to `install_dir`.
+///
+/// All profiles run the binaries in `install_dir`. With `keep_existing` (setup
+/// for a named profile) only missing ones are installed; an existing file or
+/// symlink stays, even if it is another version.
+pub fn plan_binaries(source_dir: &Path, install_dir: &Path, keep_existing: bool) -> BinaryPlan {
+    let mut plan = BinaryPlan::default();
+    for bin_name in BINARIES {
+        let source = source_dir.join(bin_name);
+        let target = install_dir.join(bin_name);
+
+        // Binary may not be present (e.g. single-binary installs)
+        if !source.exists() {
+            continue;
+        }
+        // Source and target are the same file
+        if let (Ok(s), Ok(t)) = (source.canonicalize(), target.canonicalize())
+            && s == t
+        {
+            continue;
+        }
+        if keep_existing && target.symlink_metadata().is_ok() {
+            let same = matches!(
+                (std::fs::read(&source), std::fs::read(&target)),
+                (Ok(s), Ok(t)) if s == t
+            );
+            if !same {
+                plan.kept.push(bin_name);
+            }
+            continue;
+        }
+        plan.install.push(bin_name);
+    }
+    plan
+}
+
+fn install_binaries(keep_existing: bool) -> SetupStep {
     // Resolve the currently running executable to find the source directory.
     let current_exe = match std::env::current_exe() {
         Ok(p) => p,
@@ -429,21 +475,10 @@ fn install_binaries() -> SetupStep {
     let mut installed = Vec::new();
     let mut errors = Vec::new();
 
-    for bin_name in BINARIES {
+    let plan = plan_binaries(&effective_source, install_dir, keep_existing);
+    for bin_name in &plan.install {
         let source = effective_source.join(bin_name);
         let target = install_dir.join(bin_name);
-
-        if !source.exists() {
-            // Binary may not be present (e.g. single-binary installs) — skip
-            continue;
-        }
-
-        // Skip if source and target are the same file
-        if let (Ok(s), Ok(t)) = (source.canonicalize(), target.canonicalize())
-            && s == t
-        {
-            continue;
-        }
 
         // Remove existing symlink or file at target
         if (target.exists() || target.symlink_metadata().is_ok())
@@ -468,6 +503,31 @@ fn install_binaries() -> SetupStep {
             name: "Install binaries",
             status: StepStatus::Failed,
             message: format!("Errors: {}", errors.join("; ")),
+        }
+    } else if !plan.kept.is_empty() {
+        let added = if installed.is_empty() {
+            String::new()
+        } else {
+            format!("; installed missing: {}", installed.join(", "))
+        };
+        SetupStep {
+            name: "Install binaries",
+            status: StepStatus::Skipped,
+            message: format!(
+                "Kept existing binaries in {} that differ from this version ({}): {}{}. \
+                 To replace them for all profiles, run `nexus-link preflight --setup` \
+                 without --profile",
+                INSTALL_DIR,
+                env!("CARGO_PKG_VERSION"),
+                plan.kept.join(", "),
+                added
+            ),
+        }
+    } else if installed.is_empty() && keep_existing {
+        SetupStep {
+            name: "Install binaries",
+            status: StepStatus::Skipped,
+            message: format!("Existing binaries in {INSTALL_DIR} left unchanged"),
         }
     } else if installed.is_empty() {
         SetupStep {
