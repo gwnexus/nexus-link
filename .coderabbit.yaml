@@ -78,7 +78,6 @@ reviews:
     - "!.rtk/**"
     - "!CLAUDE.md"
     - "!.cursorrules"
-    - "!.github/copilot-instructions.md"
     - "!taskmaster.config.yaml"
 
   path_instructions:
