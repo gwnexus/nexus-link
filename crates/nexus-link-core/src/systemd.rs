@@ -1,4 +1,4 @@
-//! systemd unit rendering, shared by `nexus-link setup` and
+//! systemd unit rendering, shared by `nexus-link preflight --setup` and
 //! `nexus-link [--profile P] agent start`, so every profile gets the same
 //! units.
 //!
@@ -16,7 +16,7 @@ use crate::config::{DEFAULT_PROFILE, SERVICE_GROUP, SERVICE_USER};
 /// Which account the units run as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitUser {
-    /// The dedicated `nexus-link` system user (created by `nexus-link setup`).
+    /// The dedicated `nexus-link` system user (created by `nexus-link preflight --setup`).
     Dedicated,
     /// A regular login user (no setup); its home holds `~/.nexus-link`.
     Login { user: String, home: String },

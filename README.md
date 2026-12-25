@@ -311,7 +311,7 @@ profile sharing the production stack on the same host:
   HTTP path with `403`. Reads (`get_file`, `get_logs_snapshot`,
   `validate_yaml`, logs) keep working.
 - The service unit gets no `ReadWritePaths` for the compose dir (re-run
-  `nexus-link agent start` or `nexus-link setup` after changing the flag).
+  `nexus-link agent start` or `nexus-link preflight --setup` after changing the flag).
 - The heartbeat reports `compose_writable: false`. Hubs should allow compose
   writes and promotion only when `command_signatures` is `enforced` **and**
   `compose_writable` is not `false`.
@@ -351,7 +351,7 @@ nexus-link agent start
 
 The services run as `nexus-link` and can read their config but not change
 it; only root (`sudo nexus-link config set ...`, `register`, `setup`) writes
-`/etc/nexus-link`. Every write applies these modes, and `nexus-link setup`
+`/etc/nexus-link`. Every write applies these modes, and `nexus-link preflight --setup`
 converges an existing install to them. A user-mode config in
 `~/.nexus-link/` is `0600` in a `0700` dir.
 

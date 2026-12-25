@@ -248,7 +248,7 @@ pub fn write_private_file(path: &std::path::Path, content: &[u8]) -> anyhow::Res
                 }
                 None => tracing::warn!(
                     path = %path.display(),
-                    "group '{}' not found; file stays root-only (run `nexus-link setup`)",
+                    "group '{}' not found; file stays root-only (run `nexus-link preflight --setup`)",
                     SERVICE_GROUP
                 ),
             }

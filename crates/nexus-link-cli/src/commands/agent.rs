@@ -272,7 +272,7 @@ fn systemd_unit_path(service_name: &str, mode: SystemdMode) -> PathBuf {
 }
 
 /// Generate systemd unit files for agent and service (shared template in
-/// `nexus_link_core::systemd`, also used by `nexus-link setup`).
+/// `nexus_link_core::systemd`, also used by `nexus-link preflight --setup`).
 fn generate_systemd_units(mode: SystemdMode) -> anyhow::Result<()> {
     use nexus_link_core::systemd::{
         UnitParams, UnitScope, UnitUser, render_agent_unit, render_service_unit,
@@ -287,7 +287,7 @@ fn generate_systemd_units(mode: SystemdMode) -> anyhow::Result<()> {
     let compose = Config::load().map(|c| c.compose).unwrap_or_default();
     let compose_dir = compose.dir;
 
-    // The dedicated system user exists once `nexus-link setup` has created
+    // The dedicated system user exists once `nexus-link preflight --setup` has created
     // the system config dir.
     let user = if std::path::Path::new(SYSTEM_CONFIG_DIR).exists() {
         UnitUser::Dedicated

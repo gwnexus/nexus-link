@@ -231,7 +231,7 @@ pub async fn set(key: String, value: String) -> anyhow::Result<()> {
             config.compose.writable = v;
             println!("  compose.writable = {}", v);
             println!(
-                "  Re-run `nexus-link agent start` (or `nexus-link setup`) to update \
+                "  Re-run `nexus-link agent start` (or `nexus-link preflight --setup`) to update \
                  the service unit's write access"
             );
         }
