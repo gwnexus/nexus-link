@@ -58,6 +58,11 @@ enum Commands {
         #[arg(long, value_delimiter = ',')]
         tags: Vec<String>,
 
+        /// Port of this profile's command service. Default: the port in the
+        /// existing config of the profile, else 8443
+        #[arg(long)]
+        service_port: Option<u16>,
+
         /// Skip the device preflight check
         #[arg(long)]
         skip_preflight: bool,
@@ -105,9 +110,10 @@ enum Commands {
         force: bool,
     },
 
-    /// Hard-reset this device: remove all credentials and keys, stop and
-    /// disable all nexus-link services. Use after deleting the node in the
-    /// Nexus dashboard to prepare for clean re-registration.
+    /// Hard-reset this device: remove all credentials and keys of ALL
+    /// profiles, stop and disable all nexus-link services. With --profile,
+    /// remove only that profile. Use after deleting the node in the Nexus
+    /// dashboard to prepare for clean re-registration.
     Reset {
         /// Skip confirmation prompt
         #[arg(long)]
@@ -188,6 +194,14 @@ async fn main() -> anyhow::Result<()> {
     if let Some(ref profile) = cli.profile {
         unsafe { std::env::set_var("NEXUS_LINK_PROFILE", profile) };
     }
+    // The name becomes part of file, directory and unit names.
+    let profile = nexus_link_core::config::active_profile();
+    if !nexus_link_core::config::is_valid_profile_name(&profile) {
+        anyhow::bail!(
+            "Invalid profile name '{profile}': use letters, digits, '-', '_' and '.', \
+             not starting with '.' or '-'"
+        );
+    }
 
     match cli.command {
         Commands::Register {
@@ -196,6 +210,7 @@ async fn main() -> anyhow::Result<()> {
             cmd_token,
             name,
             tags,
+            service_port,
             skip_preflight,
             force,
             replace_signing_key,
@@ -206,6 +221,7 @@ async fn main() -> anyhow::Result<()> {
                 cmd_token,
                 name,
                 tags,
+                service_port,
                 skip_preflight,
                 force,
                 replace_signing_key,

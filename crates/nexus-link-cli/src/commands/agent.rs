@@ -164,7 +164,9 @@ pub async fn stop() -> anyhow::Result<()> {
         stopped = true;
     }
 
-    if !stopped {
+    if !stopped && !may_signal_by_name() {
+        println!("  No running units found for this profile");
+    } else if !stopped {
         // Fallback: try pkill
         let _ = std::process::Command::new("pkill")
             .args(["-f", "nexus-link-agent"])
@@ -176,6 +178,31 @@ pub async fn stop() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether `pkill` by binary name can only hit the active profile. All
+/// profiles run the same binaries, so it is not safe next to named profiles.
+fn may_signal_by_name() -> bool {
+    config::active_profile() == config::DEFAULT_PROFILE && config::named_profiles().is_empty()
+}
+
+/// Stop the telemetry agent of the active profile (best-effort).
+pub fn stop_agent_only() {
+    let agent_svc = agent_service_name();
+    if systemctl("stop", &agent_svc, detect_systemd_mode()).is_ok() {
+        println!("  Agent service stopped: {agent_svc}");
+        return;
+    }
+    let signalled = may_signal_by_name()
+        && std::process::Command::new("pkill")
+            .args(["-f", "nexus-link-agent"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+    if signalled {
+        println!("  Agent process stopped");
+    } else {
+        println!("  No running agent found (or already stopped)");
+    }
 }
 
 pub async fn logs(tail: u32) -> anyhow::Result<()> {

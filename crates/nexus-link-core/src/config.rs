@@ -26,6 +26,61 @@ pub fn active_profile() -> String {
     std::env::var(PROFILE_ENV_VAR).unwrap_or_else(|_| DEFAULT_PROFILE.to_string())
 }
 
+/// Whether `name` is safe as part of file, directory and unit names:
+/// letters, digits, `-`, `_` and `.`, not starting with `.` or `-`.
+pub fn is_valid_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['.', '-'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Named profile a file belongs to: `config.<profile>.toml` or
+/// `nexus-link-{agent,service}@<profile>.service`. `None` for files of the
+/// default profile and for anything else.
+pub fn named_profile_of_file(file_name: &str) -> Option<&str> {
+    let unit = |prefix| {
+        file_name
+            .strip_prefix(prefix)
+            .and_then(|r| r.strip_suffix(".service"))
+    };
+    file_name
+        .strip_prefix("config.")
+        .and_then(|r| r.strip_suffix(".toml"))
+        .or_else(|| unit("nexus-link-agent@"))
+        .or_else(|| unit("nexus-link-service@"))
+        .filter(|p| is_valid_profile_name(p))
+}
+
+/// Named profiles installed on this host, sorted, found by their unit files
+/// and configs. The config dir is only readable for root and the service
+/// group; for other users the unit files decide.
+pub fn named_profiles() -> Vec<String> {
+    let user_units = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".config/systemd/user"))
+        .unwrap_or_default();
+    let dirs = [
+        PathBuf::from("/etc/systemd/system"),
+        user_units,
+        PathBuf::from(SYSTEM_CONFIG_DIR),
+    ];
+    let mut names: Vec<String> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(named_profile_of_file)
+                .map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Get the config filename for a given profile.
 /// "default" -> "config.toml" (backward compatible)
 /// anything else -> "config.<profile>.toml"

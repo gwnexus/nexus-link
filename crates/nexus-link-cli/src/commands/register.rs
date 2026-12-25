@@ -15,6 +15,7 @@ pub async fn execute(
     cmd_token: Option<String>,
     name: Option<String>,
     tags: Vec<String>,
+    service_port: Option<u16>,
     skip_preflight: bool,
     force: bool,
     replace_signing_key: bool,
@@ -78,12 +79,30 @@ pub async fn execute(
         anyhow::bail!("Invalid cmd-token format. Expected: nxs_cmd_<...>");
     }
 
+    // The existing config of this profile: its port is part of the endpoint
+    // reported to the hub.
+    let save_path = if std::path::Path::new(SYSTEM_CONFIG_DIR).exists() {
+        system_config_path()
+    } else {
+        nexus_link_core::config::effective_config_path()
+    };
+    let existing = save_path
+        .exists()
+        .then(|| Config::load_from(save_path.clone()).ok())
+        .flatten();
+    // Local settings ([agent], [service], compose dir/extensions/writable)
+    // survive a re-registration; a fresh profile gets the defaults.
+    let mut base = registration_base(existing.as_ref());
+    if let Some(port) = service_port {
+        base.service.port = port;
+    }
+
     // Detect private IP — used as the service endpoint when no public DNS is available.
     // For nodes behind WireGuard / LAN-only setups this is the only reachable address.
     let private_ip = nexus_link_core::network::detect_private_ip();
     let public_endpoint = private_ip
         .as_deref()
-        .map(|ip| nexus_link_core::network::format_service_endpoint(ip, 8443));
+        .map(|ip| nexus_link_core::network::format_service_endpoint(ip, base.service.port));
 
     if let Some(ref ep) = public_endpoint {
         println!("  Detected private IP → service endpoint: {}", ep);
@@ -120,15 +139,6 @@ pub async fn execute(
 
     // Per-profile signing keys (ADR-0008): never overwrite a configured,
     // differing key of this profile unless --replace-signing-key is given.
-    let save_path = if std::path::Path::new(SYSTEM_CONFIG_DIR).exists() {
-        system_config_path()
-    } else {
-        nexus_link_core::config::effective_config_path()
-    };
-    let existing = save_path
-        .exists()
-        .then(|| Config::load_from(save_path.clone()).ok())
-        .flatten();
     let signing = registered_signing_keys(
         existing.as_ref().map(|c| &c.compose),
         register_resp.signing_public_key.as_deref(),
@@ -137,9 +147,6 @@ pub async fn execute(
     // Enforced by default for a fresh profile; an existing profile keeps
     // its value (ADR-0007).
     let require_signatures = registered_require_signatures(existing.as_ref().map(|c| &c.compose));
-    // Local settings ([agent], [service], compose dir/extensions/writable)
-    // survive a re-registration; a fresh profile gets the defaults.
-    let base = registration_base(existing.as_ref());
 
     let telemetry_entry = TokenEntry {
         token: register_resp.token.clone(),

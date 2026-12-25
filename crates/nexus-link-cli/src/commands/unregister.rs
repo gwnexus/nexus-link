@@ -43,7 +43,7 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
     send_offline_heartbeat(&config).await;
 
     // 2. Stop the agent if running
-    stop_agent().await;
+    super::agent::stop_agent_only();
 
     // 3. Remove local config
     match std::fs::remove_file(&config_path) {
@@ -66,8 +66,10 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
     println!();
     println!("Node unregistered. Local config removed.");
     println!("  If the agent was running as a systemd service, also run:");
-    println!("    sudo systemctl stop nexus-link-agent");
-    println!("    sudo systemctl disable nexus-link-agent");
+    println!(
+        "    sudo systemctl disable --now {}",
+        config::systemd_agent_service_name(&config::active_profile())
+    );
 
     Ok(())
 }
@@ -112,38 +114,6 @@ async fn send_offline_heartbeat(config: &Config) {
         Err(e) => {
             info!("Offline heartbeat failed: {}", e);
             println!("  Backend notification skipped (unreachable)");
-        }
-    }
-}
-
-/// Stop the running agent process (best-effort)
-async fn stop_agent() {
-    info!("Attempting to stop agent...");
-
-    // Try systemctl first (common on Linux nodes)
-    let systemctl = std::process::Command::new("systemctl")
-        .args(["stop", "nexus-link-agent"])
-        .output();
-
-    match systemctl {
-        Ok(output) if output.status.success() => {
-            println!("  Agent service stopped");
-            return;
-        }
-        _ => {}
-    }
-
-    // Try pkill as fallback
-    let pkill = std::process::Command::new("pkill")
-        .args(["-f", "nexus-link-agent"])
-        .output();
-
-    match pkill {
-        Ok(output) if output.status.success() => {
-            println!("  Agent process stopped");
-        }
-        _ => {
-            println!("  No running agent found (or already stopped)");
         }
     }
 }

@@ -1,5 +1,6 @@
 use nexus_link_core::config::{
-    self, Config, SERVICE_USER, SYSTEM_CONFIG_DIR, SYSTEM_STATE_DIR, dirs_home,
+    self, Config, DEFAULT_PROFILE, PROFILE_ENV_VAR, SERVICE_USER, SYSTEM_CONFIG_DIR,
+    SYSTEM_STATE_DIR, dirs_home,
 };
 use std::io::{self, Write};
 use std::path::Path;
@@ -21,7 +22,18 @@ use tracing::info;
 ///   - Removes installed binaries from /usr/local/bin/
 ///   - Removes the nexus-link system user
 ///   - Never touches Docker containers or compose files
+///
+/// This affects every profile. With `--profile <name>` (or
+/// `NEXUS_LINK_PROFILE`) only that profile is removed, see `reset_profile`.
 pub async fn execute(force: bool) -> anyhow::Result<()> {
+    if let Ok(profile) = std::env::var(PROFILE_ENV_VAR) {
+        return reset_profile(&profile, force);
+    }
+
+    let mut profiles = vec![DEFAULT_PROFILE.to_string()];
+    profiles.extend(config::named_profiles());
+    let services: Vec<String> = profiles.iter().flat_map(|p| profile_services(p)).collect();
+
     let home = dirs_home();
     let config_path = config::default_config_path();
     let config_dir = Path::new(SYSTEM_CONFIG_DIR);
@@ -43,6 +55,8 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
 
     if !force {
         println!("This will RESET all nexus-link state for {}.", node_info);
+        println!("  It affects ALL profiles: {}", profiles.join(", "));
+        println!("  To remove a single profile: nexus-link --profile <name> reset");
         println!();
         println!("  The following will be removed:");
         println!("    {}  (legacy user directory)", home.display());
@@ -53,17 +67,13 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
         println!("    System user '{}'", SERVICE_USER);
         println!();
         println!("  The following services will be stopped and disabled:");
-        println!("    nexus-link-agent");
-        println!("    nexus-link-service");
+        for service in &services {
+            println!("    {service}");
+        }
         println!();
         println!("  Docker containers and compose files are NOT affected.");
         println!();
-        print!("Proceed? [y/N] ");
-        io::stdout().flush()?;
-
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-        if !input.trim().eq_ignore_ascii_case("y") {
+        if !confirm()? {
             println!("Cancelled.");
             return Ok(());
         }
@@ -73,10 +83,12 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
     println!();
 
     // 1. Stop and disable all nexus-link systemd services
-    stop_and_disable_services();
+    for service in &services {
+        stop_service(service, true);
+    }
 
     // 2. Remove systemd unit files
-    remove_systemd_units();
+    remove_systemd_units(&services);
 
     // 3. Remove the legacy ~/.nexus-link/ directory
     remove_dir_if_exists(&home, "legacy config dir");
@@ -101,16 +113,101 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Stop and disable nexus-link-agent and nexus-link-service via systemd.
-/// Tries user-mode first, falls back to system-mode, then pkill.
-/// Never fails — best effort only.
-fn stop_and_disable_services() {
-    for service in &["nexus-link-agent", "nexus-link-service"] {
-        stop_service(service);
+/// Remove one profile: its units, config and state. Binaries, the system
+/// user, the shared `signing_key.pub` and all other profiles stay.
+fn reset_profile(profile: &str, force: bool) -> anyhow::Result<()> {
+    let services = profile_services(profile);
+    let config_path =
+        Path::new(SYSTEM_CONFIG_DIR).join(config::config_filename_for_profile(profile));
+    let state_dir = config::state_dir_for_profile(profile);
+
+    if !force {
+        println!("This will RESET the nexus-link profile '{profile}' only.");
+        println!();
+        println!("  The following will be stopped, disabled and removed:");
+        for service in &services {
+            println!("    {service}");
+        }
+        println!("    {}", config_path.display());
+        println!("    {}  (state of this profile)", state_dir.display());
+        println!();
+        println!(
+            "  Other profiles, binaries, Docker containers and compose files are NOT affected."
+        );
+        println!();
+        if !confirm()? {
+            println!("Cancelled.");
+            return Ok(());
+        }
+    }
+
+    for service in &services {
+        // No pkill: all profiles run the same binaries.
+        stop_service(service, false);
+    }
+    remove_systemd_units(&services);
+
+    // No exists() checks: these dirs are not readable for a login user.
+    sudo_remove(&["rm", "-f"], &config_path, &[]);
+    if profile == DEFAULT_PROFILE {
+        // The state dirs of named profiles are below this one, so only the
+        // files directly in it go. signing_key.pub is shared.
+        sudo_remove(
+            &["find"],
+            &state_dir,
+            &[
+                "-maxdepth",
+                "1",
+                "-type",
+                "f",
+                "!",
+                "-name",
+                "signing_key.pub",
+                "-delete",
+            ],
+        );
+        // Otherwise the next setup would migrate it back.
+        let _ = std::fs::remove_file(config::default_config_path());
+    } else {
+        sudo_remove(&["rm", "-rf"], &state_dir, &[]);
+    }
+
+    println!();
+    println!("Reset of profile '{profile}' complete.");
+    Ok(())
+}
+
+fn sudo_remove(command: &[&str], path: &Path, args: &[&str]) {
+    let result = Command::new("sudo")
+        .args(command)
+        .arg(path)
+        .args(args)
+        .output();
+    match result {
+        Ok(o) if o.status.success() => println!("  Removed: {}", path.display()),
+        _ => println!("  Warning: could not remove {}", path.display()),
     }
 }
 
-fn stop_service(service: &str) {
+fn confirm() -> io::Result<bool> {
+    print!("Proceed? [y/N] ");
+    io::stdout().flush()?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(input.trim().eq_ignore_ascii_case("y"))
+}
+
+/// Unit names (without `.service`) of a profile.
+fn profile_services(profile: &str) -> [String; 2] {
+    [
+        config::systemd_agent_service_name(profile),
+        config::systemd_service_service_name(profile),
+    ]
+}
+
+/// Stop and disable a unit. Tries user-mode first, then system-mode, then
+/// (with `allow_pkill`) pkill. Never fails, best effort only.
+fn stop_service(service: &str, allow_pkill: bool) {
     // Try systemctl --user first
     let user_stop = Command::new("systemctl")
         .args(["--user", "stop", service])
@@ -134,6 +231,11 @@ fn stop_service(service: &str) {
     {
         println!("  Stopped (system service): {}", service);
         disable_service(service, false);
+        return;
+    }
+
+    if !allow_pkill {
+        println!("  Not running: {}", service);
         return;
     }
 
@@ -164,15 +266,11 @@ fn disable_service(service: &str, user: bool) {
     }
 }
 
-fn remove_systemd_units() {
-    let units = &[
-        "/etc/systemd/system/nexus-link-agent.service",
-        "/etc/systemd/system/nexus-link-service.service",
-    ];
-
-    for unit in units {
-        if Path::new(unit).exists() {
-            let result = Command::new("sudo").args(["rm", "-f", unit]).output();
+fn remove_systemd_units(services: &[String]) {
+    for service in services {
+        let unit = format!("/etc/systemd/system/{service}.service");
+        if Path::new(&unit).exists() {
+            let result = Command::new("sudo").args(["rm", "-f", &unit]).output();
             match result {
                 Ok(o) if o.status.success() => println!("  Removed: {}", unit),
                 _ => println!("  Warning: could not remove {}", unit),

@@ -580,3 +580,35 @@ fn test_registration_base_reports_nothing_for_default_existing_config() {
             .is_empty()
     );
 }
+
+#[test]
+fn profile_names_are_safe_for_paths_and_units() {
+    use nexus_link_core::config::is_valid_profile_name;
+    for ok in ["default", "qa", "staging-2", "a_b", "v1.2"] {
+        assert!(is_valid_profile_name(ok), "{ok}");
+    }
+    for bad in ["", ".", "..", "../x", "a/b", "-rf", ".hidden", "a b", "a@b"] {
+        assert!(!is_valid_profile_name(bad), "{bad}");
+    }
+}
+
+#[test]
+fn named_profile_is_read_from_config_and_unit_files() {
+    use nexus_link_core::config::named_profile_of_file;
+    for file in [
+        "config.qa.toml",
+        "nexus-link-agent@qa.service",
+        "nexus-link-service@qa.service",
+    ] {
+        assert_eq!(named_profile_of_file(file), Some("qa"), "{file}");
+    }
+    for file in [
+        "config.toml",
+        "signing_key.pub",
+        "nexus-link-agent.service",
+        "nexus-link-agent@.service",
+        "other@qa.service",
+    ] {
+        assert_eq!(named_profile_of_file(file), None, "{file}");
+    }
+}

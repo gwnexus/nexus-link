@@ -23,6 +23,24 @@ this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
   existing config of the profile; before, they were reset to the defaults,
   so a read-only profile (`compose.writable = false`) became writable again.
   `register` lists the kept keys that differ from the default (names only).
+- **Commands with `--profile <name>` no longer change other profiles:**
+  - `register` and `preflight --setup` leave the units and the legacy config of
+    the default profile alone. Before, they rewrote the default units with the
+    compose settings of the named profile.
+  - `unregister` stops the agent of the named profile, not the default one.
+  - `reset` removes only the named profile. Without `--profile` it still
+    removes everything, but now lists all profiles before it asks, and also
+    stops and removes the units of named profiles.
+  - `agent stop`, `unregister` and `reset` no longer kill processes by binary
+    name when that could hit another profile.
+- `register` reports the configured `service.port` in the endpoint sent to the
+  hub instead of always 8443.
+- Profile names are validated (letters, digits, `-`, `_`, `.`).
+
+### Added
+
+- `register --service-port <port>` sets the command service port of a profile
+  at registration.
 
 ## [0.21.7] - 2026-12-18
 

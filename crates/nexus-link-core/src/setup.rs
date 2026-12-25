@@ -30,18 +30,34 @@ pub enum StepStatus {
     Failed,
 }
 
-/// Run the full system setup. Returns a report of all steps.
+/// Run the system setup. Returns a report of all steps.
 /// This function calls `sudo` internally for privileged operations.
+///
+/// For a named profile only the parts shared by all profiles run. The legacy
+/// config and the units without a profile suffix belong to the default
+/// profile; the units of a named profile come from `nexus-link agent start`.
 pub fn run_setup() -> SetupReport {
-    let steps = vec![
+    let mut steps = vec![
         create_system_user(),
         add_docker_group(),
         create_config_dir(),
-        migrate_legacy_config(),
-        install_binaries(),
-        install_systemd_units(),
-        enable_services(),
     ];
+    let profile = config::active_profile();
+    if profile == config::DEFAULT_PROFILE {
+        steps.push(migrate_legacy_config());
+        steps.push(install_binaries());
+        steps.push(install_systemd_units());
+        steps.push(enable_services());
+    } else {
+        steps.push(install_binaries());
+        steps.push(SetupStep {
+            name: "Systemd units",
+            status: StepStatus::Skipped,
+            message: format!(
+                "Default profile left unchanged; run `nexus-link --profile {profile} agent start`"
+            ),
+        });
+    }
 
     let success = steps.iter().all(|s| s.status != StepStatus::Failed);
     SetupReport { steps, success }
@@ -68,7 +84,7 @@ pub fn print_report(report: &SetupReport) {
             "  Setup complete. Services will run as user '{}'.",
             SERVICE_USER
         );
-        println!("  Config path: {}/config.toml", SYSTEM_CONFIG_DIR);
+        println!("  Config path: {}", config::system_config_path().display());
     } else {
         println!("  Setup incomplete — check failed steps above.");
     }

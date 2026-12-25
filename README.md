@@ -326,7 +326,7 @@ systemd instance with its own config, tokens, and node identity.
 
 ```bash
 # Register against staging
-nexus-link --profile staging register \
+nexus-link --profile staging register --service-port 8444 \
   --api-url https://staging.nexus.gatewarden.eu \
   --token <nxs_node_*> --cmd-token <nxs_cmd_*>
 
@@ -370,12 +370,14 @@ hubs.
 | default   | `nexus-link-agent.service`           | `nexus-link-service.service`           |
 | staging   | `nexus-link-agent@staging.service`   | `nexus-link-service@staging.service`   |
 
-`nexus-link setup` (default profile) and `nexus-link [--profile P] agent
+`nexus-link preflight --setup` (default profile) and `nexus-link [--profile P] agent
 start` generate the units from one template: `User=nexus-link`,
 `StateDirectory=nexus-link[/<profile>]` as working directory,
 `ProtectSystem=strict` with `/etc/nexus-link` read-only, and write access to
-`compose.dir` for the command service only. Existing unit files are not
-overwritten; delete them before `agent start` to regenerate.
+`compose.dir` for the command service only. `agent start` does not overwrite
+existing unit files; delete them first to regenerate. `preflight --setup` and
+`register` overwrite the units of the default profile, but only when they run
+for the default profile.
 
 **Important:** Each profile MUST use a distinct `compose.dir` and `service.port`
 to prevent command conflicts and port collisions between profiles.
@@ -501,6 +503,11 @@ nexus-link register --token <nxs_node_*> --cmd-token <nxs_cmd_*>
   Re-registering an existing profile keeps its [agent] and [service]
   sections, compose.dir, compose.extra_extensions and compose.writable, and
   lists the kept non-default keys (v0.21.8+).
+  --service-port <port> sets the command service port (v0.21.8+); it is also
+  the port of the endpoint reported to the hub. Default: the configured port,
+  else 8443.
+  With --profile <name>, the units and config of the default profile are not
+  touched (v0.21.8+).
 
 nexus-link preflight
   Run device compatibility check only (no registration).
@@ -514,14 +521,19 @@ nexus-link status
   Show node registration and agent status.
 
 nexus-link reset [--force]
-  Hard-reset: stop and disable all services, remove systemd unit files,
+  Affects ALL profiles. Hard-reset: stop and disable all services, remove systemd unit files,
   delete /etc/nexus-link/, /var/lib/nexus-link/, and ~/.nexus-link/,
   uninstall binaries from /usr/local/bin/, remove the nexus-link system
   user. Use after deleting the node in the Nexus dashboard for a clean slate.
   Docker containers and compose files are not affected.
 
-nexus-link unregister [--force]
-  Send an offline heartbeat to the backend and remove local config.
+nexus-link --profile <name> reset [--force]
+  Remove only this profile (v0.21.8+): its two units, config and state
+  directory. Binaries, the system user and other profiles stay.
+
+nexus-link [--profile <name>] unregister [--force]
+  Send an offline heartbeat to the backend, stop the agent of the profile and
+  remove its config.
 ```
 
 ### Token rotation
