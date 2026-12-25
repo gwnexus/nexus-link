@@ -38,7 +38,7 @@
       ]
     },
     "init_hook": [
-      "_penv=\"${DEVBOX_PROJECT_ROOT:-.}/.nexus/plugin.env\"; if [ -f \"$_penv\" ]; then if grep -qF '# Sourced by the devbox init hook' \"$_penv\"; then set -a; . \"$_penv\"; set +a; else echo \"plugin.env not loaded: written by an older nexus CLI; run nexus upgrade, then nexus pull\" >&2; fi; fi; unset _penv",
+      "_dbxl=\"${DEVBOX_PROJECT_ROOT:-.}/scripts/devbox/init/local.sh\"; if [ -f \"$_dbxl\" ]; then . \"$_dbxl\"; fi; unset _dbxl",
       "scripts/devbox/dbx_init.sh"
     ]
   },
@@ -64,7 +64,6 @@
     "cargo-nextest": "latest",
     "rust-analyzer": "latest",
     "zellij": "0.45.0",
-    "ccusage": "20.0.17",
     "nodejs_22": "latest"
   }
 }

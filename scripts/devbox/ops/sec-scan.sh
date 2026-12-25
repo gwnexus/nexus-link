@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -------------------------------------------------------------------
 # scripts/devbox/ops/sec-scan.sh: Security & secrets scan
-# @version 3.1.0
+# @version 3.2.0
 # gitleaks over the git history (the version CI pins); without
 # gitleaks, a pattern scan of tracked files. Exits 1 on findings.
 # -------------------------------------------------------------------
@@ -26,8 +26,12 @@ elif dbx_has rg && dbx_has git; then
     dbx_fail "secrets scan" "git ls-files failed"
     exit 1
   fi
+  # Tracked files present in the work tree (a deleted, uncommitted file is
+  # not a scanner error).
   files=()
-  while IFS= read -r -d '' f; do files+=("${f}"); done < "${listing}"
+  while IFS= read -r -d '' f; do
+    [[ -f "${DBX_REPO_ROOT}/${f}" ]] && files+=("${f}")
+  done < "${listing}"
   hits=""
   if (( ${#files[@]} > 0 )); then
     # rg exit codes: 0 = matches, 1 = no matches, 2 = error (e.g. unreadable file)

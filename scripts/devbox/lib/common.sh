@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -------------------------------------------------------------------
 # scripts/devbox/lib/common.sh: Shared library for devbox scripts
-# @version 3.0.0
+# @version 3.0.1
 # -------------------------------------------------------------------
 # Source this file; do NOT execute directly.
 # Usage: source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"

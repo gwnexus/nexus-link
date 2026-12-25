@@ -193,44 +193,6 @@
         }
       }
     },
-    "ccusage@20.0.17": {
-      "last_modified": "2026-10-20T14:23:57Z",
-      "resolved": "github:NixOS/nixpkgs/5adc50831c259f87faeb09ddf930d43597197473#ccusage",
-      "source": "devbox-search",
-      "version": "20.0.17",
-      "systems": {
-        "aarch64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/4s2ajs5akjzy01mcnk78ibnby8j5vaq2-ccusage-20.0.17",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/4s2ajs5akjzy01mcnk78ibnby8j5vaq2-ccusage-20.0.17"
-        },
-        "aarch64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/skiyq6rk3fcsavra589jwhg5knds08ji-ccusage-20.0.17",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/skiyq6rk3fcsavra589jwhg5knds08ji-ccusage-20.0.17"
-        },
-        "x86_64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/2faln1sqchb5y1zxsksrmhlrpdb7a24w-ccusage-20.0.17",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/2faln1sqchb5y1zxsksrmhlrpdb7a24w-ccusage-20.0.17"
-        }
-      }
-    },
     "commitizen@3.29.1": {
       "last_modified": "2024-10-13T23:44:06Z",
       "resolved": "github:NixOS/nixpkgs/d4f247e89f6e10120f911e2e2d2254a050d0f732#commitizen",
