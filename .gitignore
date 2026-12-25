@@ -44,5 +44,9 @@ coverage/
 opencode.json
 opencode.json.bkp
 
+# Backup files of editors and tools (may contain secrets)
+*.bkp
+*.bak
+
 # Nexus platform logs (local only)
 .nexus/*.log

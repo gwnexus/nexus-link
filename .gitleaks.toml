@@ -1,7 +1,19 @@
 # Gitleaks configuration for nexus-link
 # Scans commits for leaked secrets before they reach the repository.
+# Used by the pre-commit hook, CI and scripts/devbox/ops/sec-scan.sh.
 
 title = "nexus-link gitleaks config"
+
+# Without this, the file replaces the built-in rules and nothing is detected.
+[extend]
+  useDefault = true
+
+[[rules]]
+  id = "nexus-token"
+  description = "Nexus token (personal, node, command, runner, SIEM or project)"
+  regex = '''\bnxs_[a-z]{2,12}_[A-Za-z0-9_-]{40,}'''
+  entropy = 3.5
+  keywords = ["nxs_"]
 
 [allowlist]
   description = "Global allowlist"

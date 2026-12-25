@@ -1,0 +1,5 @@
+# Known findings, by fingerprint (commit:file:rule:line). Add only revoked
+# secrets that stay in the public history.
+
+# Personal access token, revoked 2026-09-20
+df9cdb00d1eaec994cf6e6ea96a4ace73d239757:opencode.json.bkp:nexus-token:12
