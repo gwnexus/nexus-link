@@ -12,13 +12,13 @@ use axum::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::LinesStream;
 use tracing::{error, info, warn};
 
+use crate::compose_log_stream::{self, FollowRequest};
+use crate::compose_logs::valid_service_name;
 use crate::state::SharedState;
 
 // ---------------------------------------------------------------------------
@@ -449,94 +449,49 @@ pub async fn activate_compose(
 // GET /api/compose/logs  (Server-Sent Events)
 // ---------------------------------------------------------------------------
 
+/// Reads through `docker logs` per container, so neither the compose file
+/// nor `.env` is opened (see `compose_log_stream`). Failures arrive as
+/// events whose data starts with `error: `.
 pub async fn stream_compose_logs(
     State(state): State<SharedState>,
     Query(params): Query<LogsQuery>,
 ) -> impl IntoResponse {
     let compose_dir = state.config.compose.dir.clone();
-    let tail = params.tail.min(10_000).to_string();
 
-    let mut args = vec![
-        "compose".to_string(),
-        "logs".to_string(),
-        "--follow".to_string(),
-        "--no-color".to_string(),
-        "--tail".to_string(),
-        tail,
-    ];
+    // SEC-002: only plain service names. The value is compared against
+    // container labels and never passed to docker as an argument.
+    let invalid = params
+        .service
+        .as_deref()
+        .filter(|s| !valid_service_name(s))
+        .map(|s| format!("error: invalid service name: '{s}'"));
 
-    if let Some(service) = &params.service {
-        // SEC-002: Validate service name — reject flag-like values and special chars
-        // to prevent argument injection into docker compose logs (same logic as poller.rs).
-        let valid = !service.is_empty()
-            && !service.starts_with('-')
-            && service
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-        if !valid {
-            let err_msg = format!("error: invalid service name: '{}'", service);
-            return axum::response::sse::Sse::new(async_stream::stream! {
-                yield Ok::<Event, std::convert::Infallible>(
-                    Event::default().data(err_msg)
-                );
-            })
-            .keep_alive(KeepAlive::default())
-            .into_response();
-        }
-        args.push(service.clone());
+    if invalid.is_none() {
+        info!(
+            dir = %compose_dir.display(),
+            service = ?params.service,
+            "Starting compose log stream"
+        );
     }
 
-    info!(
-        dir = %compose_dir.display(),
-        service = ?params.service,
-        "Starting compose log stream"
-    );
-
     let stream = async_stream::stream! {
-        let child = Command::new("docker")
-            .args(&args)
-            .current_dir(&compose_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn();
-
-        let mut child = match child {
-            Ok(c) => c,
-            Err(e) => {
-                error!("Failed to spawn docker compose logs: {}", e);
-                yield Ok::<Event, std::convert::Infallible>(
-                    Event::default().data(format!("error: {}", e))
-                );
-                return;
-            }
-        };
-
-        let stdout = match child.stdout.take() {
-            Some(s) => s,
-            None => {
-                yield Ok(Event::default().data("error: could not capture stdout"));
-                return;
-            }
-        };
-
-        let reader = BufReader::new(stdout);
-        let mut lines = LinesStream::new(reader.lines());
-
+        if let Some(message) = invalid {
+            yield message;
+            return;
+        }
+        let lines = compose_log_stream::follow(FollowRequest::new(
+            compose_dir,
+            params.service,
+            params.tail.min(10_000),
+        ));
+        tokio::pin!(lines);
         while let Some(line) = lines.next().await {
-            match line {
-                Ok(l) => yield Ok(Event::default().data(l)),
-                Err(e) => {
-                    warn!("Log stream read error: {}", e);
-                    break;
-                }
-            }
+            yield line;
         }
     };
 
-    Sse::new(stream)
+    Sse::new(stream.map(|line| Ok::<Event, std::convert::Infallible>(Event::default().data(line))))
         .keep_alive(KeepAlive::default())
-        .into_response()
 }
 
 // ---------------------------------------------------------------------------

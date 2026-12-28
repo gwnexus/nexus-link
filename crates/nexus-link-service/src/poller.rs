@@ -445,12 +445,7 @@ async fn execute_logs_snapshot(
     if let Some(svc) = service {
         // SEC-003: only plain service names; the value is compared against
         // container labels and never passed to docker as an argument.
-        let valid = !svc.is_empty()
-            && !svc.starts_with('-')
-            && svc
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-        if !valid {
+        if !compose_logs::valid_service_name(svc) {
             return ComposeCommandResult {
                 status: ComposeCommandStatus::Failed,
                 result: None,

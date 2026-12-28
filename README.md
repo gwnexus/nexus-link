@@ -142,7 +142,7 @@ the Nexus dashboard **Compose tab**:
 | `/api/compose/file`         | GET    | Read `docker-compose.yaml` + companion config files      |
 | `/api/compose/file`         | PUT    | Write compose file (YAML validation, atomic write)       |
 | `/api/compose/activate`     | POST   | Run `docker compose up -d` (120s timeout)                |
-| `/api/compose/logs`         | GET    | Live log stream (SSE, `docker compose logs --follow`)    |
+| `/api/compose/logs`         | GET    | Live log stream (SSE, `docker logs --follow` per container) |
 | `/api/commands`             | POST   | Legacy command endpoint (node token auth)                |
 
 All `/api/compose/*` endpoints require `Authorization: Bearer <nxs_cmd_*>`.
@@ -155,7 +155,7 @@ The AI Hardware node detail page has a **Compose** tab where you can:
 - **View and edit** `docker-compose.yaml` and companion files (`.env`, `.conf`, `.toml`)
 - **Save & Commit** — atomically writes the file with YAML validation; commits to git if the compose directory is a repository
 - **Activate Config** — runs `docker compose up -d` with stdout/stderr displayed in the UI
-- **Stream Logs** — live `docker compose logs --follow` as Server-Sent Events
+- **Stream Logs** — live container logs as Server-Sent Events; `.env` is not read
 
 The dashboard proxy routes all compose API calls server-side — the command
 token never reaches the browser.

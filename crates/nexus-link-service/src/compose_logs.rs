@@ -17,6 +17,8 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+/// Docker CLI.
+pub(crate) const DOCKER: &str = "docker";
 /// Compose label holding the absolute project directory.
 const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
 /// Compose label holding the service name.
@@ -25,7 +27,7 @@ const SERVICE_LABEL: &str = "com.docker.compose.service";
 /// Upper bound for lines returned to the hub; the newest lines are kept.
 pub const MAX_LINES: usize = 500;
 /// Maximum length of an error message reported to the hub (SEC-008).
-const MAX_ERROR_LEN: usize = 2048;
+pub(crate) const MAX_ERROR_LEN: usize = 2048;
 
 /// A container of the compose stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,20 +63,7 @@ pub async fn snapshot(req: &SnapshotRequest<'_>) -> Result<Snapshot, String> {
 }
 
 async fn collect(req: &SnapshotRequest<'_>) -> Result<Snapshot, String> {
-    let mut found = list_containers(req.compose_dir).await?;
-    // Compose records the directory it was started from; if `compose.dir`
-    // goes through a symlink, the label may hold the resolved path instead.
-    if found.is_empty()
-        && let Ok(canonical) = std::fs::canonicalize(req.compose_dir)
-        && canonical != req.compose_dir
-    {
-        found = list_containers(&canonical).await?;
-    }
-
-    let containers: Vec<StackContainer> = found
-        .into_iter()
-        .filter(|c| req.service.is_none_or(|s| c.service == s))
-        .collect();
+    let containers = find_containers(DOCKER, req.compose_dir, req.service, true).await?;
 
     let tail = req.tail.to_string();
     let mut per_container = Vec::with_capacity(containers.len());
@@ -96,11 +85,49 @@ async fn collect(req: &SnapshotRequest<'_>) -> Result<Snapshot, String> {
     })
 }
 
-/// Containers (running or not) whose compose working dir is `dir`.
-async fn list_containers(dir: &Path) -> Result<Vec<StackContainer>, String> {
+/// SEC-002/SEC-003: only plain service names; no flag-like values.
+pub fn valid_service_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Containers of the stack in `dir`, optionally of one service only.
+/// `all` includes stopped containers.
+pub(crate) async fn find_containers(
+    program: &str,
+    dir: &Path,
+    service: Option<&str>,
+    all: bool,
+) -> Result<Vec<StackContainer>, String> {
+    let mut found = list_containers(program, dir, all).await?;
+    // Compose records the directory it was started from; if `compose.dir`
+    // goes through a symlink, the label may hold the resolved path instead.
+    if found.is_empty()
+        && let Ok(canonical) = std::fs::canonicalize(dir)
+        && canonical != dir
+    {
+        found = list_containers(program, &canonical, all).await?;
+    }
+    found.retain(|c| service.is_none_or(|s| c.service == s));
+    Ok(found)
+}
+
+/// Containers whose compose working dir is `dir`.
+async fn list_containers(
+    program: &str,
+    dir: &Path,
+    all: bool,
+) -> Result<Vec<StackContainer>, String> {
     let label = format!("label={WORKING_DIR_LABEL}={}", dir.display());
     let format = format!("{{{{.Label \"{SERVICE_LABEL}\"}}}}\t{{{{.Names}}}}");
-    let ps = run_docker(&["ps", "-a", "--filter", &label, "--format", &format]).await?;
+    let mut args = vec!["ps", "--filter", &label, "--format", &format];
+    if all {
+        args.push("-a");
+    }
+    let ps = run_docker(program, &args).await?;
     Ok(parse_ps(&ps))
 }
 
@@ -152,8 +179,8 @@ pub fn merge_lines(per_container: &[(String, String)], max: usize) -> (Vec<Strin
 }
 
 /// Run `docker` and return stdout; a non-zero exit is an error with stderr.
-async fn run_docker(args: &[&str]) -> Result<String, String> {
-    let output = docker(args).await?;
+async fn run_docker(program: &str, args: &[&str]) -> Result<String, String> {
+    let output = docker(program, args).await?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -163,7 +190,7 @@ async fn run_docker(args: &[&str]) -> Result<String, String> {
 
 /// Run `docker logs`: the container's stdout and stderr are both log output.
 async fn run_docker_combined(args: &[&str]) -> Result<String, String> {
-    let output = docker(args).await?;
+    let output = docker(DOCKER, args).await?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned()
             + &String::from_utf8_lossy(&output.stderr))
@@ -172,8 +199,8 @@ async fn run_docker_combined(args: &[&str]) -> Result<String, String> {
     }
 }
 
-async fn docker(args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("docker")
+async fn docker(program: &str, args: &[&str]) -> Result<std::process::Output, String> {
+    Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -13,6 +13,23 @@ it is built against (ADR-0006): nexus-link `0.21.x` targets Nexus Hub `0.21.x`.
 this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
 0.11.0 used independent numbering.
 
+## [Unreleased]
+
+### Fixed
+
+- **`GET /api/compose/logs` works when the service user cannot read `.env`.**
+  The stream uses `docker logs --follow` per container instead of
+  `docker compose logs --follow`, which loads the project and `.env` first.
+  It keeps following containers that are restarted, recreated or added.
+- Failures of the log stream are reported as an `error: ` event. Before,
+  the stream just ended without a message.
+
+### Changed
+
+- Lines of the log stream have the same format as log snapshots:
+  `<service> | <timestamp> <message>`. Before, they had the container name
+  and no timestamp.
+
 ## [0.21.9] - 2026-12-25
 
 ### Fixed
