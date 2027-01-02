@@ -58,6 +58,15 @@ jobs:
           pattern: nexus-link-*-linux
           merge-multiple: true
 
+      # One sha256sum file per tarball; `nexus-link upgrade` and install.sh
+      # refuse a tarball without a matching checksum.
+      - name: Checksums
+        run: |
+          for tarball in nexus-link-aarch64-linux.tar.gz nexus-link-x86_64-linux.tar.gz; do
+            sha256sum "$tarball" > "$tarball.sha256"
+          done
+          cat ./*.sha256
+
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,7 +74,9 @@ jobs:
         run: |
           gh release create "$TAG" \
             nexus-link-aarch64-linux.tar.gz \
+            nexus-link-aarch64-linux.tar.gz.sha256 \
             nexus-link-x86_64-linux.tar.gz \
+            nexus-link-x86_64-linux.tar.gz.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" \
             --verify-tag \

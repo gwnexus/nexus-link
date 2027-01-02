@@ -148,6 +148,23 @@ pub async fn restart() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Restart this profile's agent and service if they are running
+/// (`systemctl try-restart`), so they reload the config after a token change.
+/// Units that are not installed or not running are left alone.
+pub fn restart_running_units() {
+    let mode = detect_systemd_mode();
+    let mut restarted = false;
+    for unit in [agent_service_name(), service_service_name()] {
+        if systemctl("try-restart", &unit, mode).is_ok() {
+            println!("  {unit}: restarted if it was running");
+            restarted = true;
+        }
+    }
+    if !restarted {
+        println!("  No service restarted. Apply it with: nexus-link agent restart");
+    }
+}
+
 pub async fn stop() -> anyhow::Result<()> {
     let mode = detect_systemd_mode();
     let agent_svc = agent_service_name();

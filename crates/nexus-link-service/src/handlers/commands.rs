@@ -11,7 +11,13 @@ pub async fn execute_command(
     State(state): State<SharedState>,
     Json(command): Json<NodeCommand>,
 ) -> Json<CommandResponse> {
-    info!(?command, "Received command");
+    // Only the type: a config_exchange payload may carry a secret value.
+    let kind = match &command {
+        NodeCommand::ComposeRestart(_) => "compose_restart",
+        NodeCommand::ComposeLogs(_) => "compose_logs",
+        NodeCommand::ConfigExchange(_) => "config_exchange",
+    };
+    info!(kind, "Received command");
 
     let result = match command {
         NodeCommand::ComposeRestart(payload) => handle_compose_restart(&state, payload).await,

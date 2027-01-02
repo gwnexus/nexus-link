@@ -55,6 +55,33 @@ pub async fn check_update() -> anyhow::Result<Option<String>> {
     }
 }
 
+/// GET `url` and return the body; an HTTP error status is an error.
+async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
+    let resp = client.get(url).send().await?.error_for_status()?;
+    Ok(resp.bytes().await?.to_vec())
+}
+
+/// Check `data` against a `sha256sum` line (`<hex>  <file name>`) for
+/// `file_name`.
+fn verify_sha256(data: &[u8], checksum_file: &[u8], file_name: &str) -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    let text = std::str::from_utf8(checksum_file).context("Checksum file is not text")?;
+    let expected = text
+        .lines()
+        .filter_map(|l| l.split_once(char::is_whitespace))
+        .find(|(_, name)| name.trim().trim_start_matches('*') == file_name)
+        .map(|(hash, _)| hash.to_ascii_lowercase())
+        .ok_or_else(|| anyhow::anyhow!("Checksum file has no entry for {file_name}"))?;
+    let actual = hex::encode(Sha256::digest(data));
+    if actual != expected {
+        anyhow::bail!(
+            "Checksum mismatch for {file_name}: expected {expected}, got {actual}; \
+             not installing"
+        );
+    }
+    Ok(())
+}
+
 /// Perform the self-update: download new binary and replace current
 pub async fn execute(force: bool) -> anyhow::Result<()> {
     let current = env!("CARGO_PKG_VERSION");
@@ -104,22 +131,36 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "No release asset '{}' found for your platform. \
-                 Try building from source: cargo install --git https://github.com/{}.git nexus-link-cli",
+                 Try building from source: cargo install --locked --git https://github.com/{}.git \
+                 nexus-link-cli nexus-link-agent nexus-link-service",
                 asset_name,
                 REPO
+            )
+        })?;
+
+    let checksum_name = format!("{asset_name}.sha256");
+    let checksum_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == checksum_name)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Release v{latest} has no checksum '{checksum_name}'; not installing an \
+                 unverified binary"
             )
         })?;
 
     info!("Downloading {}", asset.browser_download_url);
     println!("Downloading {}...", asset_name);
 
-    let archive_bytes = client
-        .get(&asset.browser_download_url)
-        .send()
-        .await?
-        .bytes()
+    let archive_bytes = download(&client, &asset.browser_download_url)
         .await
         .context("Failed to download release archive")?;
+    let checksum_file = download(&client, &checksum_asset.browser_download_url)
+        .await
+        .context("Failed to download the release checksum")?;
+    verify_sha256(&archive_bytes, &checksum_file, &asset_name)?;
+    println!("Checksum verified (SHA-256).");
 
     // Extract and replace binary
     let current_exe = std::env::current_exe().context("Cannot determine current binary path")?;
@@ -193,6 +234,7 @@ pub async fn execute(force: bool) -> anyhow::Result<()> {
         "Upgraded to v{} ({} binary/binaries installed)",
         latest, installed
     );
+    println!("Restart the services to run it: nexus-link [--profile <name>] agent restart");
     println!();
 
     Ok(())
@@ -250,6 +292,31 @@ mod tests {
     fn test_version_newer_with_prefix() {
         assert!(version_newer("v0.7.1", "0.7.0"));
         assert!(version_newer("0.7.1", "v0.7.0"));
+    }
+
+    #[test]
+    fn test_verify_sha256() {
+        // sha256("hello")
+        let sum = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        let file = format!("{sum}  nexus-link-x86_64-linux.tar.gz\n");
+        assert!(verify_sha256(b"hello", file.as_bytes(), "nexus-link-x86_64-linux.tar.gz").is_ok());
+        assert!(
+            verify_sha256(b"hellO", file.as_bytes(), "nexus-link-x86_64-linux.tar.gz").is_err()
+        );
+        // An entry for another file does not count.
+        assert!(
+            verify_sha256(b"hello", file.as_bytes(), "nexus-link-aarch64-linux.tar.gz").is_err()
+        );
+        // Binary mode marker of sha256sum.
+        let binary = format!("{sum} *nexus-link-x86_64-linux.tar.gz\n");
+        assert!(
+            verify_sha256(
+                b"hello",
+                binary.as_bytes(),
+                "nexus-link-x86_64-linux.tar.gz"
+            )
+            .is_ok()
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ use ed25519_dalek::VerifyingKey;
 use nexus_link_core::config::{Config, signing_key_dirs};
 use nexus_link_core::signing::{KeyLoad, NonceCache, key_fingerprint, load_verifying_keys};
 use nexus_link_core::token::hash_token;
+use tokio::sync::Semaphore;
 use tracing::{info, warn};
 
 /// Shared application state for the axum service
@@ -25,7 +26,13 @@ pub struct AppState {
     /// Nonce replay cache (SEC-005), shared by the HTTP command path and the
     /// command queue so a nonce is accepted once across both.
     pub nonces: NonceCache,
+    /// Open `GET /api/compose/logs` streams; each runs one
+    /// `docker logs` process per container, so their number is limited.
+    pub log_streams: Arc<Semaphore>,
 }
+
+/// Most log streams open at the same time.
+pub const MAX_LOG_STREAMS: usize = 8;
 
 impl AppState {
     pub fn new(config: Config) -> anyhow::Result<Self> {
@@ -40,6 +47,7 @@ impl AppState {
             node_token_hash,
             cmd_token_hash,
             nonces: NonceCache::new(),
+            log_streams: Arc::new(Semaphore::new(MAX_LOG_STREAMS)),
         })
     }
 }

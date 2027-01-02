@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.7.x   | Yes       |
-| < 0.7   | No        |
+| 0.21.x  | Yes       |
+| < 0.21  | No        |
 
 ## Reporting a Vulnerability
 
@@ -48,8 +48,16 @@ We follow coordinated disclosure. We ask that you give us reasonable time
 
 When deploying nexus-link:
 
-- Store node tokens with restricted file permissions (`chmod 600`)
-- Use TLS certificates from a trusted CA for the service endpoint
+- Keep the config restricted: nexus-link writes `/etc/nexus-link` configs as
+  `0640 root:nexus-link` and user configs (`~/.nexus-link`) as `0600`; do not
+  widen them
+- The service speaks plain HTTP. Keep it on `127.0.0.1` (default) or a private
+  network (WireGuard/VPN), or put a TLS reverse proxy in front of it
+- Keep `compose.require_signatures = true` so writes need a hub signature
+- After rotating the command token in the dashboard, run
+  `nexus-link [--profile <name>] refresh-cmd` on v0.21.11 or newer; older
+  releases left the old token active (see CHANGELOG 0.21.11)
 - Run the service as a non-root user (Docker images use `nexus-link` user)
-- Keep the binary updated to the latest release
+- Keep the binary updated to the latest release (`nexus-link upgrade` verifies
+  the release checksum)
 - Monitor the service logs for unauthorized command attempts

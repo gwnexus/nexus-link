@@ -8,9 +8,16 @@
 #   NEXUS_LINK_VERSION   Pin a specific version tag, e.g. "v0.1.0" (default: latest)
 #   NEXUS_LINK_BIN_DIR   Custom install directory (default: ~/.local/bin or ~/.cargo/bin)
 #   GITHUB_TOKEN         GitHub PAT (optional -- only needed for higher rate limits)
+#   NEXUS_LINK_ALLOW_UNVERIFIED=1
+#                        Install a release without a .sha256 checksum (releases
+#                        before v0.21.11). Default: refuse.
 #
-# The installer downloads a pre-built binary from GitHub Releases.
-# If no binary exists for the current platform it falls back to `cargo install`.
+# Pin a version by setting the variable for bash, not for curl:
+#   curl -fsSL https://nexus.gatewarden.eu/install-link.sh | NEXUS_LINK_VERSION=v0.21.11 bash
+#
+# The installer downloads a pre-built binary from GitHub Releases and verifies
+# its SHA-256 checksum. If no binary exists for the current platform it falls
+# back to `cargo install --locked`.
 
 set -euo pipefail
 
@@ -78,9 +85,11 @@ resolve_bin_dir() {
 }
 
 # -- authenticated curl helper --
+# The token goes to curl on stdin (--config -), not on its command line,
+# where other local users could read it in the process list.
 auth_curl() {
   if [ -n "${GITHUB_TOKEN:-}" ]; then
-    curl -H "Authorization: token ${GITHUB_TOKEN}" "$@"
+    printf 'header = "Authorization: token %s"\n' "$GITHUB_TOKEN" | curl --config - "$@"
   else
     curl "$@"
   fi
@@ -88,12 +97,6 @@ auth_curl() {
 
 # -- check GitHub auth --
 check_github_auth() {
-  if [ -z "${GITHUB_TOKEN:-}" ]; then
-    if command -v gh &>/dev/null && gh auth status &>/dev/null 2>&1; then
-      GITHUB_TOKEN="$(gh auth token 2>/dev/null || true)"
-    fi
-  fi
-
   if [ -n "${GITHUB_TOKEN:-}" ]; then
     info "GitHub auth: authenticated"
   else
@@ -115,8 +118,12 @@ try_binary_download() {
 
   info "Checking for pre-built binary (${version})..."
 
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  trap "rm -rf '$tmp_dir'" EXIT
+
   local http_code
-  http_code="$(auth_curl -sL -w "%{http_code}" -o /tmp/nexus_link_release.json \
+  http_code="$(auth_curl -sL -w "%{http_code}" -o "${tmp_dir}/release.json" \
     -H "Accept: application/vnd.github+json" \
     "$api_url" 2>/dev/null || echo "000")"
 
@@ -126,8 +133,7 @@ try_binary_download() {
   fi
 
   local release_json
-  release_json="$(cat /tmp/nexus_link_release.json)"
-  rm -f /tmp/nexus_link_release.json
+  release_json="$(cat "${tmp_dir}/release.json")"
 
   # Expected asset: nexus-link-<slug>.tar.gz (e.g. nexus-link-aarch64-linux.tar.gz)
   local asset_name="nexus-link-${ASSET_SLUG}.tar.gz"
@@ -146,12 +152,11 @@ for a in data.get('assets', []):
     warn "No asset '${asset_name}' in release -- falling back to source build"
     return 1
   fi
+  case "$asset_id" in
+    *[!0-9]*) die "Unexpected asset id in the release data: ${asset_id}" ;;
+  esac
 
   info "Downloading ${asset_name}..."
-
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap "rm -rf '$tmp_dir'" EXIT
 
   auth_curl -fsSL \
     -H "Accept: application/octet-stream" \
@@ -171,19 +176,29 @@ for a in data.get('assets', []):
 " 2>/dev/null || echo "")"
 
   if [ -n "$sha_id" ]; then
+    case "$sha_id" in
+      *[!0-9]*) die "Unexpected asset id in the release data: ${sha_id}" ;;
+    esac
     auth_curl -fsSL \
       -H "Accept: application/octet-stream" \
       -o "${tmp_dir}/${asset_name}.sha256" \
       "${api_base}/releases/assets/${sha_id}"
 
     info "Verifying SHA256 checksum..."
-    cd "$tmp_dir"
     if command -v sha256sum &>/dev/null; then
-      sha256sum -c "${asset_name}.sha256"
+      (cd "$tmp_dir" && sha256sum -c "${asset_name}.sha256") \
+        || die "Checksum mismatch for ${asset_name}; not installing"
     elif command -v shasum &>/dev/null; then
-      shasum -a 256 -c "${asset_name}.sha256"
+      (cd "$tmp_dir" && shasum -a 256 -c "${asset_name}.sha256") \
+        || die "Checksum mismatch for ${asset_name}; not installing"
+    else
+      die "Neither sha256sum nor shasum found; cannot verify ${asset_name}"
     fi
-    cd - >/dev/null
+  elif [ "${NEXUS_LINK_ALLOW_UNVERIFIED:-}" = "1" ]; then
+    warn "Release has no checksum for ${asset_name}; installing unverified (NEXUS_LINK_ALLOW_UNVERIFIED=1)"
+  else
+    die "Release has no checksum '${asset_name}.sha256' (releases before v0.21.11).
+  Install v0.21.11 or newer, or set NEXUS_LINK_ALLOW_UNVERIFIED=1 to accept an unverified binary."
   fi
 
   tar -xzf "${tmp_dir}/${asset_name}" -C "$tmp_dir"
@@ -223,8 +238,8 @@ build_from_source() {
   rust_ver="$(rustc --version | awk '{print $2}')"
   major="$(echo "$rust_ver" | cut -d. -f1)"
   minor="$(echo "$rust_ver" | cut -d. -f2)"
-  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 85 ]; }; then
-    die "Rust >= 1.85 required (found ${rust_ver}). Run: rustup update stable"
+  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 95 ]; }; then
+    die "Rust >= 1.95 required (found ${rust_ver}). Run: rustup update stable"
   fi
 
   info "Building from source with cargo (Rust ${rust_ver})..."
@@ -236,17 +251,12 @@ build_from_source() {
     version_args=(--tag "$version")
   fi
 
+  # --locked: build exactly the reviewed Cargo.lock, no newer dependencies.
   RUSTFLAGS="" cargo install \
+    --locked \
     --git "$repo_url" \
     "${version_args[@]}" \
-    nexus-link-cli \
-    --locked 2>&1 || {
-      warn "Retrying without --locked..."
-      RUSTFLAGS="" cargo install \
-        --git "$repo_url" \
-        "${version_args[@]}" \
-        nexus-link-cli 2>&1
-    }
+    nexus-link-cli nexus-link-agent nexus-link-service 2>&1
 
   ok "Built and installed from source"
 }

@@ -612,3 +612,104 @@ fn named_profile_is_read_from_config_and_unit_files() {
         assert_eq!(named_profile_of_file(file), None, "{file}");
     }
 }
+
+const REGISTERED_TOML: &str = r#"
+[node]
+node_id = "rot-node"
+name    = "spark"
+token   = "nxs_node_nodetoken"
+
+[api]
+base_url = "https://nexus.gatewarden.eu"
+
+[api.tokens]
+command = { token = "nxs_cmd_oldtoken", scope = "read_write" }
+
+[compose]
+cmd_token = "nxs_cmd_oldtoken"
+"#;
+
+#[test]
+fn test_set_cmd_token_replaces_both_locations() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    std::fs::write(&config_path, REGISTERED_TOML).unwrap();
+
+    let mut config = Config::load_from(config_path.clone()).unwrap();
+    config.set_cmd_token(Some("nxs_cmd_newtoken".to_string()));
+    config.save_to(config_path.clone()).unwrap();
+
+    let loaded = Config::load_from(config_path).unwrap();
+    assert_eq!(loaded.cmd_token(), Some("nxs_cmd_newtoken"));
+    assert_eq!(
+        loaded.compose.cmd_token.as_deref(),
+        Some("nxs_cmd_newtoken")
+    );
+    assert_eq!(
+        loaded.api.tokens.command.as_ref().unwrap().token,
+        "nxs_cmd_newtoken"
+    );
+}
+
+#[test]
+fn test_set_cmd_token_none_disables_channel() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    std::fs::write(&config_path, REGISTERED_TOML).unwrap();
+
+    let mut config = Config::load_from(config_path.clone()).unwrap();
+    config.set_cmd_token(None);
+    config.save_to(config_path.clone()).unwrap();
+
+    let loaded = Config::load_from(config_path).unwrap();
+    assert_eq!(loaded.cmd_token(), None);
+}
+
+#[test]
+fn test_rotated_compose_cmd_token_overrides_stale_command_entry() {
+    // Releases before 0.21.11 rotated by writing only compose.cmd_token; the
+    // stale api.tokens.command entry must not stay the effective token.
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let stale = REGISTERED_TOML.replace(
+        "[compose]\ncmd_token = \"nxs_cmd_oldtoken\"",
+        "[compose]\ncmd_token = \"nxs_cmd_rotated\"",
+    );
+    std::fs::write(&config_path, stale).unwrap();
+
+    let loaded = Config::load_from(config_path).unwrap();
+    assert_eq!(loaded.cmd_token(), Some("nxs_cmd_rotated"));
+}
+
+#[test]
+fn test_command_entry_without_legacy_field_is_effective() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let only_new = REGISTERED_TOML.replace("[compose]\ncmd_token = \"nxs_cmd_oldtoken\"\n", "");
+    std::fs::write(&config_path, only_new).unwrap();
+
+    let loaded = Config::load_from(config_path).unwrap();
+    assert_eq!(loaded.cmd_token(), Some("nxs_cmd_oldtoken"));
+}
+
+#[test]
+fn test_validate_api_url_requires_https_except_loopback() {
+    use nexus_link_core::config::validate_api_url;
+    for ok in [
+        "https://nexus.gatewarden.eu",
+        "http://localhost:3000",
+        "http://127.0.0.1",
+        "http://[::1]:8080/api",
+    ] {
+        assert!(validate_api_url(ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        "http://nexus.gatewarden.eu",
+        "http://localhost.evil.example",
+        "http://127.0.0.1.evil.example",
+        "ftp://nexus.gatewarden.eu",
+        "nexus.gatewarden.eu",
+    ] {
+        assert!(validate_api_url(bad).is_err(), "{bad}");
+    }
+}

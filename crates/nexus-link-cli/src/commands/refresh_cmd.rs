@@ -8,9 +8,9 @@ use nexus_link_core::config::Config;
 ///
 ///   nexus-link refresh-cmd --cmd-token <nxs_cmd_*>
 ///
-/// nexus-link-service reads `compose.cmd_token` from config on every request
-/// (no in-memory cache), so the new token takes effect on the next request
-/// without restarting any service.
+/// The token is written to `api.tokens.command` and `compose.cmd_token`.
+/// nexus-link-service reads it only at startup, so the profile's running
+/// services are restarted afterwards.
 pub async fn execute(cmd_token: String) -> anyhow::Result<()> {
     // 1. Validate nxs_cmd_* prefix
     if !nexus_link_core::token::validate_cmd_token_format(&cmd_token) {
@@ -24,25 +24,22 @@ pub async fn execute(cmd_token: String) -> anyhow::Result<()> {
     let mut config = Config::load()?;
 
     // 3. Check for no-op
-    if config.compose.cmd_token.as_deref() == Some(cmd_token.as_str()) {
+    if config.cmd_token() == Some(cmd_token.as_str()) {
         println!("C&C token is already set to the provided value. Nothing to do.");
         return Ok(());
     }
 
     let node_name = &config.node.name;
-    let prefix = cmd_token[..cmd_token.len().min(16)].to_owned();
+    let prefix = cmd_token[..cmd_token.len().min(12)].to_owned();
 
     println!("Updating C&C token for node '{}'...", node_name);
 
-    // 4. Write new token — no service restart required
-    config.compose.cmd_token = Some(cmd_token);
+    // 4. Write the new token to both locations, then reload the services
+    config.set_cmd_token(Some(cmd_token));
     config.save()?;
 
-    println!(
-        "  C&C token updated. compose.cmd_token prefix: {}...",
-        prefix
-    );
-    println!("  Effective immediately — no service restart required.");
+    println!("  C&C token updated. Prefix: {}...", prefix);
+    crate::commands::agent::restart_running_units();
 
     Ok(())
 }

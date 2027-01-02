@@ -2,13 +2,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::{Router, extract::DefaultBodyLimit, middleware as axum_mw};
 use nexus_link_core::config::Config;
 use tokio::signal;
-use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
+mod app;
+mod compose_file;
 mod compose_log_stream;
 mod compose_logs;
 mod handlers;
@@ -17,8 +17,6 @@ mod pg_listener;
 mod poller;
 mod state;
 
-use middleware::auth::require_auth;
-use middleware::cmd_auth::require_cmd_auth;
 use state::AppState;
 
 #[tokio::main]
@@ -53,14 +51,14 @@ async fn main() -> anyhow::Result<()> {
 
     info!(
         compose_root   = %config.compose.dir.display(),
-        cmd_channel    = config.compose.cmd_token.is_some(),
+        cmd_channel    = config.cmd_token().is_some(),
         signatures     = config.compose.require_signatures,
         poll_sec       = config.agent.poll_sec,
         "Compose channel configured"
     );
 
     // SEC-006: Warn when signature enforcement is disabled
-    if !config.compose.require_signatures && config.compose.cmd_token.is_some() {
+    if !config.compose.require_signatures && config.cmd_token().is_some() {
         warn!(
             "SECURITY: require_signatures = false — C&C write operations are \
              protected only by the cmd token. Enable Ed25519 signatures for \
@@ -81,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState::new(config.clone())?);
 
     // ── Command queue poll loop + PG LISTEN/NOTIFY wake-up ───────────────
-    if config.compose.cmd_token.is_some() {
+    if config.cmd_token().is_some() {
         let poll_state = Arc::clone(&state);
         let poll_interval = Duration::from_secs(config.agent.poll_sec);
 
@@ -138,26 +136,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // ── HTTP server ────────────────────────────────────────────────────────
-    let command_routes = handlers::command_routes().layer(axum_mw::from_fn_with_state(
-        Arc::clone(&state),
-        require_auth,
-    ));
-
-    let compose_routes = handlers::compose_routes().layer(axum_mw::from_fn_with_state(
-        Arc::clone(&state),
-        require_cmd_auth,
-    ));
-
-    let app = Router::new()
-        .nest(
-            "/api",
-            handlers::public_routes()
-                .merge(command_routes)
-                .merge(compose_routes),
-        )
-        .layer(DefaultBodyLimit::max(2 * 1024 * 1024)) // 2 MiB
-        .layer(TraceLayer::new_for_http())
-        .with_state(state);
+    let app = app::router(state);
 
     info!(%addr, "Listening for commands");
 

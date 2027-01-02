@@ -57,6 +57,7 @@ pub async fn execute(
         }
     }
 
+    nexus_link_core::config::validate_api_url(&api_url)?;
     info!("Registering node '{}' with Nexus at {}", node_name, api_url);
 
     // Run system setup (create nexus-link user, dirs, migrate config)

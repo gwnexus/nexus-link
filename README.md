@@ -38,21 +38,35 @@ curl -fsSL https://nexus.gatewarden.eu/install-link.sh | bash
 
 The installer detects your platform (Linux aarch64 / x86\_64), downloads the
 pre-built binary from GitHub Releases, and verifies its SHA-256 checksum.
-Falls back to `cargo install --git` if no binary exists for your platform.
+It refuses a release without a checksum (releases before v0.21.11) unless
+`NEXUS_LINK_ALLOW_UNVERIFIED=1` is set. Falls back to `cargo install --locked
+--git` if no binary exists for your platform.
+
+Installer environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `NEXUS_LINK_VERSION` | Release tag to install, e.g. `v0.21.11` (default: latest) |
+| `NEXUS_LINK_BIN_DIR` | Install directory (default: `~/.local/bin` or `~/.cargo/bin`) |
+| `GITHUB_TOKEN` | Optional GitHub token, only for higher API rate limits |
+| `NEXUS_LINK_ALLOW_UNVERIFIED` | `1`: install a release without a `.sha256` checksum |
 
 ### From source
 
 ```bash
-cargo install --git https://github.com/gwnexus/nexus-link.git nexus-link-cli
+cargo install --locked --git https://github.com/gwnexus/nexus-link.git \
+  nexus-link-cli nexus-link-agent nexus-link-service
 ```
 
-Requires Rust >= 1.85 (2024 edition). Inside the repository, rustup uses the
+Requires Rust >= 1.95 (2024 edition). Inside the repository, rustup uses the
 exact version pinned in `rust-toolchain.toml`.
 
 ### Pin a specific version
 
+Set the variable for `bash`, not for `curl`:
+
 ```bash
-NEXUS_LINK_VERSION=v0.21.0 curl -fsSL https://nexus.gatewarden.eu/install-link.sh | bash
+curl -fsSL https://nexus.gatewarden.eu/install-link.sh | NEXUS_LINK_VERSION=v0.21.11 bash
 ```
 
 ---
@@ -64,17 +78,15 @@ NEXUS_LINK_VERSION=v0.21.0 curl -fsSL https://nexus.gatewarden.eu/install-link.s
 nexus-link preflight
 
 # 2. Register the node with both tokens from the Nexus dashboard
-nexus-link register \
+#    (root: it creates the service user and /etc/nexus-link)
+sudo nexus-link register \
   --token     <nxs_node_*> \
   --cmd-token <nxs_cmd_*>
 
-# 3. Start the telemetry agent
-nexus-link agent start
+# 3. Start the telemetry agent and the command service (both systemd units)
+sudo nexus-link agent start
 
-# 4. Start the command service (receives compose management commands)
-nexus-link-service
-
-# 5. Check status
+# 4. Check status
 nexus-link status
 ```
 
@@ -108,7 +120,8 @@ nexus-link uses two independent credentials with different trust levels:
 
 This separation ensures a compromised telemetry process cannot trigger service
 restarts or modify compose configuration. Both tokens are generated together
-during node registration and stored in `~/.nexus-link/config.toml`.
+during node registration and stored in the profile's config (see
+[Configuration](#configuration)).
 
 ### PG Listener Credential (v0.9.0+)
 
@@ -143,7 +156,12 @@ the Nexus dashboard **Compose tab**:
 | `/api/compose/file`         | PUT    | Write compose file (YAML validation, atomic write)       |
 | `/api/compose/activate`     | POST   | Run `docker compose up -d` (120s timeout)                |
 | `/api/compose/logs`         | GET    | Live log stream (SSE, `docker logs --follow` per container) |
-| `/api/commands`             | POST   | Legacy command endpoint (node token auth)                |
+| `/api/commands`             | POST   | Legacy command endpoint (node token auth); its handlers are stubs that do nothing |
+
+`/api/compose/logs` takes the query parameters `service` (optional, one compose
+service) and `tail` (lines per container before following, default 200, at most
+10000). At most 8 streams are open at a time; lines longer than 64 KiB are cut
+and end with ` [truncated]`. Errors arrive as events starting with `error: `.
 
 All `/api/compose/*` endpoints require `Authorization: Bearer <nxs_cmd_*>`.
 The node token (`nxs_node_*`) is **not accepted** on compose routes.
@@ -186,8 +204,12 @@ X-Nexus-Timestamp: 2026-06-25T10:00:00Z
 X-Nexus-Nonce:     a3f5c21b9e4d7f08
 ```
 
+`PATH` is the request path without the `/api` prefix, e.g. `/compose/file`.
+
 **Protection:**
 - ±5-minute timestamp window prevents replay attacks
+- Each nonce is accepted once; it is remembered for 11 minutes (until its
+  timestamp can no longer be valid) and shared with the command queue
 - SHA-256 body hash in the canonical message detects payload tampering
 - The signing private key never leaves the Nexus backend
 
@@ -402,7 +424,7 @@ name    = "spark-ccd9"
 token   = "nxs_node_..."        # telemetry credential
 
 [api]
-base_url         = "https://nexus.gatewarden.eu"
+base_url         = "https://nexus.gatewarden.eu"   # https:// required (http:// only for localhost)
 database_url     = "postgresql://nexus_link_listener.<ref>:<password>@<pooler-host>:5432/postgres?sslmode=require"
 
 [agent]
@@ -413,23 +435,32 @@ models_url    = "http://127.0.0.1:4000"  # optional: local LiteLLM/vLLM runtime
 # models_api_key: optional local key, only if /v1/models needs auth (config set agent.models_api_key)
 
 [service]
-listen_addr = "0.0.0.0"
+listen_addr = "127.0.0.1"   # default; plain HTTP, see SECURITY.md before binding wider
 port        = 8443
 
 [compose]
 dir                = "/opt/dgx-llm"   # compose root (docker-compose.yaml location)
 extra_extensions   = [".env", ".conf", ".toml"]
-cmd_token          = "nxs_cmd_..."    # compose management credential
+cmd_token          = "nxs_cmd_..."    # compose management credential (legacy location)
 signing_public_key = "<base64url>"    # Ed25519 verifying key (written at registration)
 # signing_public_keys = ["<new>", "<old>"]  # rotation: both accepted, wins over the above
 require_signatures = true             # enforce signed writes (fresh register: true)
 writable           = true             # false: compose read-only (no put_file/activate)
 ```
 
+`register` also writes both tokens to `[api.tokens]`
+(`telemetry = { token = "nxs_node_...", scope = "read" }`,
+`command = { token = "nxs_cmd_...", scope = "read_write" }`). These entries take
+precedence over `node.token` and `compose.cmd_token`; `config set` and the
+`refresh` commands keep both locations in sync. If only `compose.cmd_token`
+differs from `[api.tokens].command` (a rotation by an older release), the
+`compose.cmd_token` value wins on load. `node.tags` holds the tags given to
+`register --tags`.
+
 ### Config management
 
 ```bash
-nexus-link config show                                    # display full config
+nexus-link config show                                    # display full config (tokens shortened)
 nexus-link config set compose.dir /opt/my-stack          # change compose root
 nexus-link config set compose.require_signatures true     # enable Ed25519
 nexus-link config set compose.signing_public_key <key>    # this profile's key
@@ -447,7 +478,7 @@ files. The repository has no app-layer `.env.<env>` file.
 | Credential / key | Layer | Where it lives |
 |---|---|---|
 | `node.token` (`nxs_node_*`), `compose.cmd_token` (`nxs_cmd_*`), `api.database_url` (listener DSN), `agent.models_api_key` | runtime (on the node) | `config.toml` of the profile, written by `register` / `config set`; never in the repository |
-| `NEXUS_LINK_CONFIG`, `NEXUS_LINK_UNIT_DIR`, `STATE_DIRECTORY` | runtime (non-secret) | process environment / systemd unit |
+| `NEXUS_LINK_CONFIG`, `NEXUS_LINK_PROFILE`, `NEXUS_LINK_UNIT_DIR`, `STATE_DIRECTORY`, `RUST_LOG` | runtime (non-secret) | process environment / systemd unit (`--profile` sets `NEXUS_LINK_PROFILE`) |
 | `NEXUS_LINK_TEST_PG_URL`, `NEXUS_LINK_TEST_COMPOSE_DIR` | test | shell environment for `cargo test -- --ignored`; CI sets a throwaway local URL in `.github/workflows/integration.yml` |
 | `NEXUS_PROJECT_TOKEN`, Nexus/MCP tokens | nexus | `.env.nexus.local` (git-ignored, mode 600, managed by `nexus pull`) |
 | `HEADROOM_*` | plugin | `.nexus/plugin.env` (written by `nexus pull`; do not edit) |
@@ -500,6 +531,10 @@ nexus-link agent restart                                       # apply
 nexus-link register --token <nxs_node_*> --cmd-token <nxs_cmd_*>
   Register this node. Runs preflight check. Writes both tokens and signing key
   to config. --force skips non-compatible device warning.
+  --api-url <url> (default https://nexus.gatewarden.eu; https:// required,
+  http:// only for localhost), --name <name>, --tags <a,b>,
+  --skip-preflight, --replace-signing-key (take the hub's key even if the
+  profile has a different one, ADR-0008).
   Re-registering an existing profile keeps its [agent] and [service]
   sections, compose.dir, compose.extra_extensions and compose.writable, and
   lists the kept non-default keys (v0.21.8+).
@@ -519,7 +554,7 @@ nexus-link preflight --setup
   services. Run with sudo. Idempotent — safe to re-run.
 
 nexus-link status
-  Show node registration and agent status.
+  Show node registration and configured endpoints.
 
 nexus-link reset [--force]
   Affects ALL profiles. Hard-reset: stop and disable all services, remove systemd unit files,
@@ -540,29 +575,39 @@ nexus-link [--profile <name>] unregister [--force]
 ### Token rotation
 
 ```
-nexus-link refresh --token <nxs_node_*>
+nexus-link [--profile <name>] refresh --token <nxs_node_*>
   Rotate the node token. Verifies the new token with a heartbeat before saving.
-  Restarts the agent service automatically. 24-hour grace period on the backend.
+  Restarts the profile's agent and service if they are running. 24-hour grace
+  period on the backend.
 
-nexus-link refresh-cmd --cmd-token <nxs_cmd_*>
-  Apply a rotated command token from the Nexus dashboard.
-  Takes effect immediately — no service restart required.
-  (Rotation invalidates the old token instantly with no grace period.)
+nexus-link [--profile <name>] refresh-cmd --cmd-token <nxs_cmd_*>
+  Apply a rotated command token from the Nexus dashboard. Writes it to
+  [api.tokens].command and compose.cmd_token, then restarts the profile's
+  agent and service if they are running (the service reads the token only at
+  startup). The hub invalidates the old token instantly, with no grace period;
+  before v0.21.11 this command left the old token active on the node.
 ```
 
 ### Agent and config
 
 ```
-nexus-link agent start          Start the telemetry agent daemon
-nexus-link agent stop           Stop the running agent
-nexus-link agent logs [-t N]    Show last N agent log lines (default: 50)
+All commands take the global options --profile <name> and --config <path>;
+the agent and service binaries accept them too.
 
-nexus-link config show          Display full configuration
+nexus-link agent start          Install (if needed), enable and start agent and service
+nexus-link agent stop           Stop agent and service
+nexus-link agent restart        Restart agent and service
+nexus-link agent logs [-t N]    Show the last N log lines of both (default: 50)
+
+nexus-link config show          Display the effective configuration (tokens shortened)
 nexus-link config set <k> <v>   Set a configuration value
 nexus-link config get <k>       Get a configuration value
-nexus-link config path          Print config file path
+nexus-link config path          Print the effective config file path
 
-nexus-link upgrade [--force]    Upgrade nexus-link to the latest release
+nexus-link upgrade [--force]    Upgrade to the latest release. Verifies the
+                                SHA-256 checksum of the release and refuses a
+                                release without one. Restart the services
+                                afterwards: nexus-link agent restart
 ```
 
 ---
@@ -698,11 +743,13 @@ Dependabot PR), run `scripts/ci/check-rust-version.sh --fix`, commit both.
 
 - **CI** (`ci.yml`) and **Integration Tests** (`integration.yml`): every push
   and PR to `main`, on Linux and macOS: `cargo fmt --check`,
-  `cargo clippy -D warnings`, tests and CLI/service scenarios.
+  `cargo clippy -D warnings`, tests and CLI/service scenarios. CI also runs
+  a gitleaks scan over the full history and `cargo audit` on `Cargo.lock`
+  (fails on any RustSec vulnerability).
 
 - **Release** (`release.yml`): triggered by `v*` tags. Builds through the
-  reusable `release-build.yml`, then attaches both tarballs to the GitHub
-  Release. `release-build.yml` runs in order:
+  reusable `release-build.yml`, then attaches both tarballs and their
+  `.sha256` checksum files (v0.21.11+) to the GitHub Release. `release-build.yml` runs in order:
   1. **Verify version**: tag must equal the `Cargo.toml` workspace version, and
      `CHANGELOG.md` must have a section for it
   2. **Build binaries** (aarch64 + x86\_64) via `cross`

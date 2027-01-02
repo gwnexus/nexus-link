@@ -13,6 +13,7 @@ Thank you for your interest in contributing to Nexus Link.
 - [rustup](https://rustup.rs); the exact Rust version is pinned in `rust-toolchain.toml` and installed automatically (`rustup toolchain install`)
 - When bumping Rust, run `scripts/ci/check-rust-version.sh --fix` so the Docker builders (`ARG RUST_VERSION`) follow `rust-toolchain.toml`; CI rejects drift
 - Docker (for container-related testing)
+- [cargo-nextest](https://nexte.st) and [pre-commit](https://pre-commit.com) (both in `devbox.json`)
 - `cargo fmt` and `cargo clippy` must pass without warnings
 
 ## Development Workflow
@@ -51,7 +52,7 @@ The project uses a Cargo workspace with four crates:
 | `nexus-link-core`   | Shared types, config, token auth           |
 | `nexus-link-cli`    | CLI binary (`nexus-link` command)           |
 | `nexus-link-agent`  | Telemetry push daemon                      |
-| `nexus-link-service`| Axum HTTPS server (command receiver)       |
+| `nexus-link-service`| Axum HTTP server (command receiver)        |
 
 ## Pull Request Guidelines
 

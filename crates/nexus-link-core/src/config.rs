@@ -26,6 +26,29 @@ pub fn active_profile() -> String {
     std::env::var(PROFILE_ENV_VAR).unwrap_or_else(|_| DEFAULT_PROFILE.to_string())
 }
 
+/// Check a hub API URL before tokens are sent to it: `https://`, or
+/// `http://` only for a loopback host (local development).
+pub fn validate_api_url(url: &str) -> anyhow::Result<()> {
+    if url.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = if authority.starts_with('[') {
+            authority.split(']').next().map(|h| format!("{h}]"))
+        } else {
+            authority.split(':').next().map(str::to_string)
+        };
+        if matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+            return Ok(());
+        }
+    }
+    anyhow::bail!(
+        "API URL must use https:// (http:// only for localhost): {url}\n\
+         Tokens are sent with every request and must not travel in cleartext."
+    )
+}
+
 /// Whether `name` is safe as part of file, directory and unit names:
 /// letters, digits, `-`, `_` and `.`, not starting with `.` or `-`.
 pub fn is_valid_profile_name(name: &str) -> bool {
@@ -762,15 +785,29 @@ impl Config {
             });
         }
 
-        // compose.cmd_token → api.tokens.command.token (if not already set)
-        if self.api.tokens.command.is_none()
-            && let Some(ref cmd) = self.compose.cmd_token.clone()
+        // compose.cmd_token → api.tokens.command.token. A differing
+        // compose.cmd_token wins: releases before 0.21.11 rotated the token
+        // (`refresh-cmd`, `config set compose.cmd_token`) by writing only
+        // compose.cmd_token, which left the old token active.
+        if let Some(cmd) = self.compose.cmd_token.clone()
+            && self.api.tokens.command.as_ref().map(|t| t.token.as_str()) != Some(cmd.as_str())
         {
             self.api.tokens.command = Some(TokenEntry {
-                token: cmd.clone(),
+                token: cmd,
                 scope: "read_write".to_string(),
             });
         }
+    }
+
+    /// Set or clear the C&C command token in both locations
+    /// (`api.tokens.command` and the legacy `compose.cmd_token`), so the old
+    /// token stops working once the service reloads its config.
+    pub fn set_cmd_token(&mut self, token: Option<String>) {
+        self.api.tokens.command = token.as_ref().map(|t| TokenEntry {
+            token: t.clone(),
+            scope: "read_write".to_string(),
+        });
+        self.compose.cmd_token = token;
     }
 
     /// Convenience: return the effective node token

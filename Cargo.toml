@@ -14,6 +14,7 @@ edition = "2024"
 license = "Apache-2.0"
 authors = ["RELICFROG Consulting <post+dev@gatewarden.eu>"]
 repository = "https://github.com/gwnexus/nexus-link"
+rust-version = "1.95"
 
 [workspace.dependencies]
 # Async runtime

@@ -82,7 +82,7 @@ impl<'a> CommandContext<'a> {
 pub async fn poll_and_execute(state: &Arc<AppState>) -> anyhow::Result<Option<u64>> {
     let config = &state.config;
 
-    let Some(ref cmd_token) = config.compose.cmd_token else {
+    let Some(cmd_token) = config.cmd_token() else {
         return Ok(None);
     };
 
@@ -347,7 +347,9 @@ fn execute_put_file(args: &serde_json::Value, compose_dir: &Path) -> ComposeComm
     let compose_path = compose_dir.join("docker-compose.yaml");
     let tmp_path = compose_dir.join("docker-compose.yaml.tmp");
 
-    if let Err(e) = std::fs::write(&tmp_path, &content) {
+    if let Err(e) =
+        crate::compose_file::write_tmp_like(&tmp_path, content.as_bytes(), &compose_path)
+    {
         return ComposeCommandResult {
             status: ComposeCommandStatus::Failed,
             result: None,
@@ -604,8 +606,9 @@ fn collect_poller_files(
             continue;
         }
 
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            files.push((rel_name, content));
+        match crate::compose_file::read_extra_file(&path) {
+            Ok(content) => files.push((rel_name, content)),
+            Err(e) => warn!("Could not read extra file {}: {}", path.display(), e),
         }
     }
 }

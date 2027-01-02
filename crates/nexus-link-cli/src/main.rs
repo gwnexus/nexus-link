@@ -92,8 +92,8 @@ enum Commands {
     },
 
     /// Refresh the C&C command token (cmd token rotation).
-    /// Run this after rotating the token in the Nexus dashboard.
-    /// Takes effect immediately — no service restart required.
+    /// Run this after rotating the token in the Nexus dashboard; the
+    /// profile's running services are restarted to apply it.
     RefreshCmd {
         /// New C&C command token (nxs_cmd_*) from the Nexus dashboard
         #[arg(long)]
@@ -146,7 +146,8 @@ enum ConfigAction {
     Show,
     /// Set a configuration value (e.g. nexus-link config set api_url https://...)
     Set {
-        /// Config key (api_url, push_interval, listen_addr, port, name, tags)
+        /// Config key, e.g. api.base_url, agent.push_sec, service.port,
+        /// compose.dir, compose.cmd_token (see README, "Config management")
         key: String,
         /// New value
         value: String,

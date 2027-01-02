@@ -41,8 +41,10 @@ pub const QUEUE_MESSAGE_VERSION: &str = "nexus-cmd-v1";
 /// Accepted clock skew between hub signature and node, in both directions.
 pub const SIGNATURE_WINDOW_SECS: i64 = 5 * 60;
 
-/// How long a nonce is remembered; slightly longer than the window.
-const NONCE_TTL_SECS: i64 = SIGNATURE_WINDOW_SECS + 60;
+/// How long a nonce is remembered: a timestamp stays valid for up to
+/// `2 * SIGNATURE_WINDOW_SECS` of node time (from `ts - window` to
+/// `ts + window`), plus a margin.
+const NONCE_TTL_SECS: i64 = 2 * SIGNATURE_WINDOW_SECS + 60;
 
 /// File name of the verifying key in the node's home directory.
 pub const SIGNING_KEY_FILE: &str = "signing_key.pub";

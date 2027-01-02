@@ -2,7 +2,7 @@ use nexus_link_core::config::{self, Config, TokenEntry};
 use nexus_link_core::heartbeat::HEARTBEAT_SEC_RANGE;
 
 pub async fn show() -> anyhow::Result<()> {
-    let config_path = config::default_config_path();
+    let config_path = config::effective_config_path();
 
     if !config_path.exists() {
         println!("No config found at {}", config_path.display());
@@ -20,10 +20,7 @@ pub async fn show() -> anyhow::Result<()> {
     println!("  [node]");
     println!("  node_id          = {}", config.node.node_id);
     println!("  name             = {}", config.node.name);
-    println!(
-        "  token            = {}...",
-        &config.node.token[..20.min(config.node.token.len())]
-    );
+    println!("  token            = {}...", token_hint(&config.node.token));
     if !config.node.tags.is_empty() {
         println!("  tags             = {}", config.node.tags.join(", "));
     }
@@ -35,7 +32,7 @@ pub async fn show() -> anyhow::Result<()> {
     match &config.api.tokens.telemetry {
         Some(t) => println!(
             "  telemetry        = {{ token = {}..., scope = \"{}\" }}",
-            &t.token[..20.min(t.token.len())],
+            token_hint(&t.token),
             t.scope
         ),
         None => println!("  telemetry        = (not configured)"),
@@ -43,7 +40,7 @@ pub async fn show() -> anyhow::Result<()> {
     match &config.api.tokens.command {
         Some(t) => println!(
             "  command          = {{ token = {}..., scope = \"{}\" }}",
-            &t.token[..20.min(t.token.len())],
+            token_hint(&t.token),
             t.scope
         ),
         None => println!("  command          = (not configured)"),
@@ -71,8 +68,8 @@ pub async fn show() -> anyhow::Result<()> {
         "  extra_extensions = {}",
         config.compose.extra_extensions.join(", ")
     );
-    match &config.compose.cmd_token {
-        Some(t) => println!("  cmd_token        = {}...", &t[..20.min(t.len())]),
+    match config.cmd_token() {
+        Some(t) => println!("  cmd_token        = {}...", token_hint(t)),
         None => println!("  cmd_token        = (not configured — C&C channel disabled)"),
     }
     match (
@@ -102,6 +99,7 @@ pub async fn set(key: String, value: String) -> anyhow::Result<()> {
 
     match key.as_str() {
         "api.base_url" | "api_url" => {
+            config::validate_api_url(&value)?;
             config.api.base_url = value.clone();
             println!("  api.base_url = {}", value);
         }
@@ -182,6 +180,7 @@ pub async fn set(key: String, value: String) -> anyhow::Result<()> {
             // Keep compose.cmd_token in sync for backward compat
             config.compose.cmd_token = config.api.tokens.command.as_ref().map(|t| t.token.clone());
             println!("  api.tokens.command updated");
+            println!("  Restart the services to apply it: nexus-link agent restart");
         }
         "service.listen_addr" | "listen_addr" => {
             config.service.listen_addr = value.clone();
@@ -210,12 +209,13 @@ pub async fn set(key: String, value: String) -> anyhow::Result<()> {
             if !value.is_empty() && !nexus_link_core::token::validate_cmd_token_format(&value) {
                 anyhow::bail!("Invalid cmd_token format. Expected: nxs_cmd_<...>");
             }
-            config.compose.cmd_token = if value.is_empty() {
+            config.set_cmd_token(if value.is_empty() {
                 None
             } else {
                 Some(value.clone())
-            };
-            println!("  compose.cmd_token = {}...", &value[..20.min(value.len())]);
+            });
+            println!("  compose.cmd_token = {}...", token_hint(&value));
+            println!("  Restart the services to apply it: nexus-link agent restart");
         }
         "compose.require_signatures" | "require_signatures" => {
             let v: bool = value
@@ -341,8 +341,8 @@ pub async fn get(key: String) -> anyhow::Result<()> {
         "node.token" | "token" => config.node.token,
         "compose.dir" | "compose_dir" => config.compose.dir.to_string_lossy().to_string(),
         "compose.cmd_token" | "cmd_token" => config
-            .compose
-            .cmd_token
+            .cmd_token()
+            .map(str::to_string)
             .unwrap_or_else(|| "(not configured)".to_string()),
         "compose.require_signatures" | "require_signatures" => {
             config.compose.require_signatures.to_string()
@@ -377,6 +377,13 @@ pub async fn get(key: String) -> anyhow::Result<()> {
 }
 
 pub async fn path() -> anyhow::Result<()> {
-    println!("{}", config::default_config_path().display());
+    println!("{}", config::effective_config_path().display());
     Ok(())
+}
+
+/// The first characters of a token (its type prefix and a few more), enough to
+/// tell tokens apart without printing a usable secret.
+fn token_hint(token: &str) -> &str {
+    let end = token.char_indices().nth(12).map_or(token.len(), |(i, _)| i);
+    &token[..end]
 }

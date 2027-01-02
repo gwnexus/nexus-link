@@ -652,3 +652,14 @@ fn test_heartbeat_reports_signing_key_fingerprints() {
         json!(["e9aab7cd5a2b120e"])
     );
 }
+
+#[test]
+fn test_nonce_remembered_while_its_timestamp_can_still_be_valid() {
+    // A timestamp is valid from ts - window to ts + window of node time, so a
+    // nonce first seen at the earliest moment must be rejected until the end.
+    let cache = NonceCache::new();
+    let first_seen = now();
+    assert!(cache.check_and_insert("n-window", first_seen));
+    let last_valid = first_seen + Duration::seconds(2 * SIGNATURE_WINDOW_SECS);
+    assert!(!cache.check_and_insert("n-window", last_valid));
+}

@@ -86,7 +86,7 @@ pub async fn run(state: Arc<AppState>, wake: Arc<Notify>) {
         return;
     };
     let config = match database_url.parse::<tokio_postgres::Config>() {
-        Ok(c) => c,
+        Ok(c) => require_tls_off_loopback(c),
         Err(e) => {
             reporter.set(WakeListenerState::Disconnected);
             error!(error = %e, "PG LISTEN: api.database_url is not a valid connection string; HTTP polling only");
@@ -100,6 +100,22 @@ pub async fn run(state: Arc<AppState>, wake: Arc<Notify>) {
         &mut reporter,
     )
     .await;
+}
+
+/// The default `sslmode=prefer` falls back to plaintext when the server (or
+/// anyone in between) declines TLS, which would expose the password: require
+/// TLS for every host that is not loopback. An explicit `sslmode=disable` or
+/// `require` in the URL is kept.
+fn require_tls_off_loopback(mut config: tokio_postgres::Config) -> tokio_postgres::Config {
+    use tokio_postgres::config::{Host, SslMode};
+    let all_loopback = config.get_hosts().iter().all(|h| match h {
+        Host::Tcp(name) => matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        Host::Unix(_) => true,
+    });
+    if config.get_ssl_mode() == SslMode::Prefer && !all_loopback {
+        config.ssl_mode(SslMode::Require);
+    }
+    config
 }
 
 /// Reconnect loop. Never returns.
@@ -301,10 +317,10 @@ async fn listen_once(
 /// This matches the behavior of libpq with `sslmode=require` (encrypt only,
 /// no identity verification).
 fn make_tls_connector() -> MakeRustlsConnect {
-    // Ensure a CryptoProvider is installed (ring via feature flag).
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
-    let tls_config = ClientConfig::builder()
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls_config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports the default TLS versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerifier))
         .with_no_client_auth();
@@ -352,7 +368,7 @@ impl rustls::client::danger::ServerCertVerifier for NoVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -481,5 +497,20 @@ mod tests {
                 .is_err()
         );
         handle.abort();
+    }
+
+    #[test]
+    fn tls_required_for_remote_hosts_by_default() {
+        use tokio_postgres::config::SslMode;
+        let mode = |url: &str| require_tls_off_loopback(url.parse().unwrap()).get_ssl_mode();
+        assert_eq!(
+            mode("postgres://u:p@db.example.com:5432/postgres"),
+            SslMode::Require
+        );
+        assert_eq!(mode("postgres://u:p@localhost/postgres"), SslMode::Prefer);
+        assert_eq!(
+            mode("postgres://u:p@db.example.com/postgres?sslmode=disable"),
+            SslMode::Disable
+        );
     }
 }

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
@@ -19,7 +20,7 @@ use tracing::{error, info, warn};
 
 use crate::compose_log_stream::{self, FollowRequest};
 use crate::compose_logs::valid_service_name;
-use crate::state::SharedState;
+use crate::state::{MAX_LOG_STREAMS, SharedState};
 
 // ---------------------------------------------------------------------------
 // Response types
@@ -176,7 +177,7 @@ fn collect_extra_files(
             continue;
         }
 
-        match std::fs::read_to_string(&path) {
+        match crate::compose_file::read_extra_file(&path) {
             Ok(content) => files.push(ComposeFileEntry {
                 name: rel_name,
                 content,
@@ -347,13 +348,14 @@ pub async fn put_compose_file(
     let tmp_path = compose_dir.join("docker-compose.yaml.tmp");
 
     // Atomic write: write to .tmp, then rename
-    std::fs::write(&tmp_path, &body.content).map_err(|e| {
-        error!("Failed to write tmp compose file: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to write file".to_string(),
-        )
-    })?;
+    crate::compose_file::write_tmp_like(&tmp_path, body.content.as_bytes(), &compose_path)
+        .map_err(|e| {
+            error!("Failed to write tmp compose file: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to write file".to_string(),
+            )
+        })?;
 
     std::fs::rename(&tmp_path, &compose_path).map_err(|e| {
         error!("Failed to rename tmp compose file: {}", e);
@@ -465,6 +467,13 @@ pub async fn stream_compose_logs(
         .as_deref()
         .filter(|s| !valid_service_name(s))
         .map(|s| format!("error: invalid service name: '{s}'"));
+    // Held until the client disconnects and the stream is dropped.
+    let permit = Arc::clone(&state.log_streams).try_acquire_owned().ok();
+    let invalid = invalid.or_else(|| {
+        permit
+            .is_none()
+            .then(|| format!("error: too many open log streams (at most {MAX_LOG_STREAMS})"))
+    });
 
     if invalid.is_none() {
         info!(
@@ -475,6 +484,7 @@ pub async fn stream_compose_logs(
     }
 
     let stream = async_stream::stream! {
+        let _permit = permit;
         if let Some(message) = invalid {
             yield message;
             return;

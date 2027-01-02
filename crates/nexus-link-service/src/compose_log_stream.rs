@@ -287,19 +287,45 @@ async fn read_logs(
     }
 }
 
+/// Longest line sent, in bytes; the rest of a longer line is dropped.
+pub const MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// Marker appended to a line cut at [`MAX_LINE_BYTES`].
+const TRUNCATED: &str = " [truncated]";
+
 /// Next line without its line break; `None` at the end. Bytes that are not
-/// UTF-8 are replaced. Cancel safe as long as `buf` is kept.
+/// UTF-8 are replaced; a line longer than [`MAX_LINE_BYTES`] is cut. Cancel
+/// safe as long as `buf` is kept.
 async fn next_line<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     buf: &mut Vec<u8>,
 ) -> std::io::Result<Option<String>> {
-    reader.read_until(b'\n', buf).await?;
-    if buf.is_empty() {
-        return Ok(None);
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        let newline = available.iter().position(|&b| b == b'\n');
+        let used = newline.map_or(available.len(), |i| i + 1);
+        // Keep one byte past the limit, to know the line was cut.
+        let room = (MAX_LINE_BYTES + 1).saturating_sub(buf.len());
+        buf.extend_from_slice(&available[..used.min(room)]);
+        reader.consume(used);
+        if newline.is_some() {
+            break;
+        }
     }
-    let line = String::from_utf8_lossy(buf)
+    let cut = buf.len() > MAX_LINE_BYTES;
+    buf.truncate(MAX_LINE_BYTES);
+    let mut line = String::from_utf8_lossy(buf)
         .trim_end_matches(['\n', '\r'])
         .to_string();
+    if cut {
+        line.push_str(TRUNCATED);
+    }
     buf.clear();
     Ok(Some(line))
 }
@@ -495,5 +521,28 @@ mod tests {
             .expect("six lines");
         println!("{lines:#?}");
         assert!(lines.iter().all(|l| l.starts_with("worker | ")));
+    }
+
+    #[tokio::test]
+    async fn next_line_splits_lines_and_cuts_long_ones() {
+        let long = "x".repeat(MAX_LINE_BYTES + 10);
+        let data = format!("short\r\n{long}\nnext\nlast");
+        // A small buffer makes lines span several reads.
+        let mut reader = BufReader::with_capacity(7, data.as_bytes());
+        let mut buf = Vec::new();
+
+        let mut lines = Vec::new();
+        while let Some(line) = next_line(&mut reader, &mut buf).await.unwrap() {
+            lines.push(line);
+        }
+
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "short");
+        assert_eq!(
+            lines[1],
+            format!("{}{TRUNCATED}", "x".repeat(MAX_LINE_BYTES))
+        );
+        assert_eq!(lines[2], "next");
+        assert_eq!(lines[3], "last");
     }
 }

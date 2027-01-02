@@ -39,8 +39,8 @@ pub async fn execute(token: String) -> anyhow::Result<()> {
         println!("  Token refreshed successfully.");
         println!("  Old token will be invalidated after the grace period (24h).");
 
-        // Restart agent if running so it picks up the new token
-        restart_agent();
+        // Restart this profile's services if running so they pick up the new token
+        crate::commands::agent::restart_running_units();
     } else {
         // New token rejected -- revert
         println!("  New token rejected by backend. Old token restored.");
@@ -96,44 +96,4 @@ async fn send_heartbeat(config: &Config) -> bool {
             false
         }
     }
-}
-
-/// Restart the agent service so it picks up the new token
-fn restart_agent() {
-    // Try systemd user mode first, then system mode
-    let user_restart = std::process::Command::new("systemctl")
-        .args(["--user", "restart", "nexus-link-agent"])
-        .output();
-
-    if let Ok(o) = user_restart
-        && o.status.success()
-    {
-        println!("  Agent restarted (user service)");
-        return;
-    }
-
-    let system_restart = std::process::Command::new("systemctl")
-        .args(["restart", "nexus-link-agent"])
-        .output();
-
-    if let Ok(o) = system_restart
-        && o.status.success()
-    {
-        println!("  Agent restarted (system service)");
-        return;
-    }
-
-    // Try sudo
-    let sudo_restart = std::process::Command::new("sudo")
-        .args(["-n", "systemctl", "restart", "nexus-link-agent"])
-        .output();
-
-    if let Ok(o) = sudo_restart
-        && o.status.success()
-    {
-        println!("  Agent restarted (sudo)");
-        return;
-    }
-
-    println!("  Agent not running as a service. Restart manually if needed.");
 }
