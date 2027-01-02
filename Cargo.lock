@@ -1302,7 +1302,6 @@ dependencies = [
  "async-stream",
  "axum",
  "base64 0.23.1",
- "bollard",
  "chrono",
  "ed25519-dalek",
  "futures-util",

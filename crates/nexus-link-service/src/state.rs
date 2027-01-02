@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use bollard::Docker;
 use ed25519_dalek::VerifyingKey;
 use nexus_link_core::config::{Config, signing_key_dirs};
 use nexus_link_core::signing::{KeyLoad, NonceCache, key_fingerprint, load_verifying_keys};
@@ -11,9 +10,6 @@ use tracing::{info, warn};
 /// Shared application state for the axum service
 pub struct AppState {
     pub config: Config,
-    /// Docker client — available for bollard-based log streaming and container stats.
-    #[allow(dead_code)]
-    pub docker: Docker,
     /// Ed25519 verifying keys of this profile for signed C&C commands
     /// (ADR-0051 v2, ADR-0008). Empty when none is configured; signature
     /// checks are then skipped or rejected depending on
@@ -36,13 +32,11 @@ pub const MAX_LOG_STREAMS: usize = 8;
 
 impl AppState {
     pub fn new(config: Config) -> anyhow::Result<Self> {
-        let docker = Docker::connect_with_local_defaults()?;
         let signing_pubkeys = load_signing_pubkeys(&config);
         let node_token_hash = hash_token(config.node_token());
         let cmd_token_hash = config.cmd_token().map(hash_token);
         Ok(Self {
             config,
-            docker,
             signing_pubkeys,
             node_token_hash,
             cmd_token_hash,

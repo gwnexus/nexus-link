@@ -71,6 +71,9 @@ this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
   `rust-version`), not 1.85.
 - The PG LISTEN TLS connection uses the aws-lc-rs crypto provider; the ring
   provider is deprecated in rustls 0.23.49.
+- nexus-link-service no longer creates an unused Docker API client at
+  startup, which failed where `DOCKER_HOST` or the default socket could not be
+  used; the service calls the `docker` CLI only.
 
 ### Documentation
 
