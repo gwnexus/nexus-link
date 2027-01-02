@@ -13,6 +13,73 @@ it is built against (ADR-0006): nexus-link `0.21.x` targets Nexus Hub `0.21.x`.
 this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
 0.11.0 used independent numbering.
 
+## [0.21.11] - 2027-01-02
+
+### Security
+
+- **Rotating the command token now revokes the old one on the node.**
+  `refresh-cmd` and `config set compose.cmd_token` wrote only
+  `compose.cmd_token`, while the service authenticates with
+  `[api.tokens].command`, which `register` also writes and which takes
+  precedence. After a rotation the node kept accepting the old token and
+  rejected the new one, also after restarts. Both locations are now written.
+  On load, a `compose.cmd_token` that differs from `[api.tokens].command` wins,
+  which repairs nodes rotated with an older release once the service restarts.
+  **Action:** on nodes where the command token was rotated, restart the
+  services after upgrading (`nexus-link [--profile <name>] agent restart`).
+- `refresh-cmd` and `refresh` restart this profile's agent and service if they
+  are running. Before, `refresh-cmd` claimed the token applied without a
+  restart (the service reads it only at startup), and `refresh` restarted only
+  the default profile's agent.
+- Dependency updates for 13 RustSec advisories: `quinn-proto` (RUSTSEC-2026-0338,
+  -0340, -0343, -0523, -0524), `quinn-udp` (RUSTSEC-2026-0538), `rustls-webpki`
+  (RUSTSEC-2026-0382), `serde_json` (RUSTSEC-2026-0649, -0650, -0659), `url`
+  (RUSTSEC-2026-0592), `curve25519-dalek` (RUSTSEC-2026-0620) and `ctutils`
+  (RUSTSEC-2026-0385). CI now runs `cargo audit` and fails on any advisory.
+- Releases carry a `.sha256` checksum per tarball. `nexus-link upgrade` and
+  `install.sh` verify it and refuse a tarball without one (`install.sh`: set
+  `NEXUS_LINK_ALLOW_UNVERIFIED=1` to install an older release). `upgrade`
+  also fails on an HTTP error instead of installing the error page.
+- The PG LISTEN connection requires TLS for hosts that are not loopback. The
+  default `sslmode=prefer` fell back to plaintext, and to a cleartext password,
+  when TLS was declined. An explicit `sslmode` in `api.database_url` is kept.
+- `register --api-url` and `config set api.base_url` accept only `https://`
+  (`http://` only for localhost), since every request carries a token.
+- A signed HTTP command's nonce is remembered for 11 minutes, as long as its
+  timestamp can be valid (±5 minutes). Before, it was forgotten after 6
+  minutes, so a request could be replayed when the node clock lagged.
+- Writing `docker-compose.yaml` (HTTP `PUT` and the command queue) keeps the
+  file mode of the file it replaces; a new file is `0640`. Before, it became
+  `0644` (umask), which exposed inline secrets to other local users.
+- Limits against resource exhaustion: at most 8 open log streams, log lines up
+  to 64 KiB (longer ones are cut and end with ` [truncated]`), extra config
+  files up to 1 MiB.
+- `/api/commands` logs only the command type, not the payload, which may carry
+  a `config_exchange` value.
+- `config show` prints 12 characters of each token instead of 20.
+- `install.sh` no longer takes a token from `gh auth token`, passes
+  `GITHUB_TOKEN` to curl on stdin instead of the command line, uses a private
+  temp directory for the release data, checks asset ids, fails when no
+  checksum tool is present, and builds from source only with `--locked`.
+
+### Fixed
+
+- `config show` and `config path` use the effective config (system install,
+  `--profile`, `--config`). Before, they looked only at `~/.nexus-link`.
+- Building from source (`install.sh` fallback, README) installs all three
+  binaries, not only the CLI. The minimum Rust version is 1.95 (set as
+  `rust-version`), not 1.85.
+- The PG LISTEN TLS connection uses the aws-lc-rs crypto provider; the ring
+  provider is deprecated in rustls 0.23.49.
+
+### Documentation
+
+- README: Quick Start with `sudo` and without the separate `nexus-link-service`
+  step (`agent start` starts both units), version pinning that works with
+  `curl | bash`, `[api.tokens]`, all `register` flags, `agent restart`, log
+  stream parameters and limits, the signed path, installer variables.
+- SECURITY.md: supported versions 0.21.x, plain HTTP service, file modes.
+
 ## [0.21.10] - 2026-12-28
 
 ### Fixed
@@ -29,6 +96,11 @@ this alignment only; versions 0.12.0 to 0.20.x do not exist. Releases up to
 - Lines of the log stream have the same format as log snapshots:
   `<service> | <timestamp> <message>`. Before, they had the container name
   and no timestamp.
+
+### Security
+
+- The secret scan (pre-commit, `sec-scan`, CI) loads the gitleaks rules.
+  Before, it ran without rules and detected nothing. CI scans the full history.
 
 ## [0.21.9] - 2026-12-25
 
